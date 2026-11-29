@@ -1,0 +1,12 @@
+#!/usr/bin/env ruby
+
+# Ruby sources and generated RBS are UTF-8; don't let a POSIX locale decide.
+Encoding.default_external = Encoding::UTF_8
+
+require 'steep_kit'
+
+begin
+  exit SteepKit::CLI.new.run(ARGV)
+rescue Interrupt
+  exit 130
+end
