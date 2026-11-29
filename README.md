@@ -235,13 +235,13 @@ corresponding `extend` declaration.
 ```yaml
 mixins:
   aliases:
-    - on: Operations::Base
+    - for: Operations::Base
       alias: call!
       to: call
       require_typed: true
 ```
 
-- Matches any class or module that `include`s `on`, or any class that inherits from `on` (relative names resolve
+- Matches any class or module that `include`s `for`, or any class that inherits from `for` (relative names resolve
   lexically in the enclosing namespace).
 - Infers `alias call! call` in memory unless the class defines `call!` itself, so `call!` automatically inherits the
   exact inline signature of `#call`.
@@ -253,18 +253,18 @@ mixins:
 ```yaml
 mixins:
   nested_classes:
-    - on: Operations::Async
+    - for: Operations::Async
       name: Worker
       include:
         - Sidekiq::Job
       extend:
         - Sidekiq::Job::ClassMethods
-    - on: Custom::Async
+    - for: Custom::Async
       name: Worker
       superclass: Custom::Async::Job
 ```
 
-- When a class includes (or inherits from) `on`, Steep sees a nested `class Worker` with the configured superclass,
+- When a class includes (or inherits from) `for`, Steep sees a nested `class Worker` with the configured superclass,
   `include`s, and `extend`s.
 - An explicit `class Worker` in the source merges cleanly with the inferred superclass/mixins; an explicit `Worker`
   constant or class alias is left untouched.

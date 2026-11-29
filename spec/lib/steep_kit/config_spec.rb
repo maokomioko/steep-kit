@@ -65,10 +65,10 @@ RSpec.describe SteepKit::Config do
           rbs_rails: { pure_nilable_readers: false, scratch_suffix: '_tmp' },
           mixins: {
             class_methods: ['Lockable', { include: 'Concern', extend: 'Concern::DSL' }],
-            aliases: [{ on: 'Actions::Base', alias: 'call!', to: 'call', require_typed: true }],
+            aliases: [{ for: 'Actions::Base', alias: 'call!', to: 'call', require_typed: true }],
             nested_classes: [
-              { on: 'Actions::Async', name: 'Worker', include: ['Job'], extend: ['Job::ClassMethods'] },
-              { on: 'Engine::Async', name: 'Worker', superclass: 'Engine::Job' }
+              { for: 'Actions::Async', name: 'Worker', include: ['Job'], extend: ['Job::ClassMethods'] },
+              { for: 'Engine::Async', name: 'Worker', superclass: 'Engine::Job' }
             ]
           },
           superclasses: { '::Engine.record_base': 'ApplicationRecord' }
@@ -109,9 +109,11 @@ RSpec.describe SteepKit::Config do
       expect { build.call(mixins: ['Lockable']) }.to raise_error(SteepKit::Error, /mixins must be a mapping/)
       expect { build.call(mixins: { bogus: [] }) }.to raise_error(SteepKit::Error, /mixins has unknown keys: bogus/)
       expect { build.call(mixins: { class_methods: [42] }) }.to raise_error(SteepKit::Error, /strings or mappings/)
-      expect { build.call(mixins: { aliases: [{ on: 'Actions::Base' }] }) }.to raise_error(SteepKit::Error, /missing: alias, to/)
-      expect { build.call(mixins: { aliases: [{ on: 'Actions::Base', alias: 'BadName', to: 'call' }] }) }.to raise_error(SteepKit::Error, /method name/)
-      expect { build.call(mixins: { nested_classes: [{ on: 'Async', name: 'worker' }] }) }.to raise_error(SteepKit::Error, /constant name/)
+      expect { build.call(mixins: { aliases: [{ for: 'Actions::Base' }] }) }.to raise_error(SteepKit::Error, /missing: alias, to/)
+      expect { build.call(mixins: { aliases: [{ for: 'Actions::Base', on: 'Actions::Base', alias: 'call!', to: 'call' }] }) }
+        .to raise_error(SteepKit::Error, /cannot set both for and on/)
+      expect { build.call(mixins: { aliases: [{ for: 'Actions::Base', alias: 'BadName', to: 'call' }] }) }.to raise_error(SteepKit::Error, /method name/)
+      expect { build.call(mixins: { nested_classes: [{ for: 'Async', name: 'worker' }] }) }.to raise_error(SteepKit::Error, /constant name/)
     end
 
     it 'rejects malformed superclasses and section settings' do
@@ -163,6 +165,23 @@ RSpec.describe SteepKit::Config do
       expect(described_class.current).to be(config)
       expect(SteepKit::Conventions.current).to be(config.conventions)
       expect(SteepKit::Conventions.current.superclass_for('Engine.record_base')).to eq('::ApplicationRecord')
+    end
+
+    it 'loads mixin rules with `for:` and backwards-compatible quoted `on:` from YAML' do
+      lines = ['signature_paths: [app]', 'mixins:', '  aliases:', '    - for: Actions::Base', '      alias: call!', '      to: call',
+               '  nested_classes:', "    - 'on': Actions::Async", '      name: Worker']
+      write_manifest("#{lines.join("\n")}\n")
+
+      config = described_class.load(root:)
+
+      expect(config.conventions.aliases.map(&:on)).to eq(['::Actions::Base'])
+      expect(config.conventions.nested_classes.map(&:on)).to eq(['::Actions::Async'])
+    end
+
+    it 'hints to use `for:` when YAML parses unquoted `on:` as boolean true' do
+      write_manifest("signature_paths: [app]\nmixins:\n  aliases:\n    - on: Actions::Base\n      alias: call!\n      to: call\n")
+
+      expect { described_class.load(root:) }.to raise_error(SteepKit::Error, /unknown keys: true.*use `for:`/)
     end
 
     it 'fails when no manifest exists' do

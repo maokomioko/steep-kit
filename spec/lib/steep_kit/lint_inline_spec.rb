@@ -109,7 +109,7 @@ RSpec.describe SteepKit::LintInline do
       SteepKit::Conventions.install(
         SteepKit::Conventions.parse(
           mixins: {
-            aliases: [{ on: 'Actions::Base', alias: 'call!', to: 'call', require_typed: true }]
+            aliases: [{ for: 'Actions::Base', alias: 'call!', to: 'call', require_typed: true }]
           }
         )
       )

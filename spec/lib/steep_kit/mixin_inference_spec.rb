@@ -99,11 +99,11 @@ RSpec.describe SteepKit::MixinInference do
         { include: 'Concerns::Trackable', extend: 'Concerns::Trackable::DSL' }
       ],
       aliases: [
-        { on: 'Actions::Base', alias: 'call!', to: 'call', require_typed: true }
+        { for: 'Actions::Base', alias: 'call!', to: 'call', require_typed: true }
       ],
       nested_classes: [
         {
-          on: 'Actions::Async',
+          for: 'Actions::Async',
           name: 'Worker',
           include: ['JobRunner::WorkerMixin'],
           extend: ['JobRunner::WorkerMixin::ClassMethods']
@@ -214,8 +214,8 @@ RSpec.describe SteepKit::MixinInference do
       SteepKit::Conventions.install(
         SteepKit::Conventions.parse(
           mixins: {
-            aliases: [{ on: 'Ledger::Action', alias: 'call!', to: 'call', require_typed: true }],
-            nested_classes: [{ on: 'Ledger::Async', name: 'Worker', superclass: 'JobRunner::BaseJob' }]
+            aliases: [{ for: 'Ledger::Action', alias: 'call!', to: 'call', require_typed: true }],
+            nested_classes: [{ for: 'Ledger::Async', name: 'Worker', superclass: 'JobRunner::BaseJob' }]
           }
         )
       )

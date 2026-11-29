@@ -6,10 +6,10 @@ module SteepKit
     CONSTANT_NAME = /\A[A-Z]\w*\z/
     METHOD_NAME = /\A[a-z_]\w*[!?=]?\z/
     MIXIN_KEYS = %i[class_methods aliases nested_classes].freeze
-    ALIAS_ALLOWED_KEYS = %i[on alias to require_typed].freeze
-    ALIAS_REQUIRED_KEYS = %i[on alias to].freeze
-    NESTED_CLASS_ALLOWED_KEYS = %i[on name superclass include extend].freeze
-    NESTED_CLASS_REQUIRED_KEYS = %i[on name].freeze
+    ALIAS_ALLOWED_KEYS = %i[for alias to require_typed].freeze
+    ALIAS_REQUIRED_KEYS = %i[for alias to].freeze
+    NESTED_CLASS_ALLOWED_KEYS = %i[for name superclass include extend].freeze
+    NESTED_CLASS_REQUIRED_KEYS = %i[for name].freeze
 
     ClassMethodRule = Data.define(:mixin, :extension) do
       def self.parse(entry)
@@ -37,14 +37,15 @@ module SteepKit
 
     AliasRule = Data.define(:on, :alias_name, :target_name, :require_typed) do
       def self.parse(entry)
-        Conventions.validate_entry_keys!('mixins.aliases', entry, required: ALIAS_REQUIRED_KEYS, allowed: ALIAS_ALLOWED_KEYS)
-        require_typed = entry.fetch(:require_typed, false)
+        normalized = Conventions.normalize_target_key('mixins.aliases', entry)
+        Conventions.validate_entry_keys!('mixins.aliases', normalized, required: ALIAS_REQUIRED_KEYS, allowed: ALIAS_ALLOWED_KEYS)
+        require_typed = normalized.fetch(:require_typed, false)
         raise Error, 'mixins.aliases require_typed must be a boolean' unless [true, false].include?(require_typed)
 
         new(
-          on: Conventions.absolute_name('mixins.aliases on', entry[:on]),
-          alias_name: Conventions.method_name('mixins.aliases alias', entry[:alias]),
-          target_name: Conventions.method_name('mixins.aliases to', entry[:to]),
+          on: Conventions.absolute_name('mixins.aliases for', normalized[:for]),
+          alias_name: Conventions.method_name('mixins.aliases alias', normalized[:alias]),
+          target_name: Conventions.method_name('mixins.aliases to', normalized[:to]),
           require_typed:
         )
       end
@@ -52,14 +53,15 @@ module SteepKit
 
     NestedClassRule = Data.define(:on, :name, :superclass, :includes, :extends) do
       def self.parse(entry)
-        Conventions.validate_entry_keys!('mixins.nested_classes', entry, required: NESTED_CLASS_REQUIRED_KEYS, allowed: NESTED_CLASS_ALLOWED_KEYS)
+        normalized = Conventions.normalize_target_key('mixins.nested_classes', entry)
+        Conventions.validate_entry_keys!('mixins.nested_classes', normalized, required: NESTED_CLASS_REQUIRED_KEYS, allowed: NESTED_CLASS_ALLOWED_KEYS)
 
         new(
-          on: Conventions.absolute_name('mixins.nested_classes on', entry[:on]),
-          name: Conventions.constant_name('mixins.nested_classes name', entry[:name]),
-          superclass: (Conventions.absolute_name('mixins.nested_classes superclass', entry[:superclass]) if entry[:superclass]),
-          includes: parse_modules('include', entry[:include]),
-          extends: parse_modules('extend', entry[:extend])
+          on: Conventions.absolute_name('mixins.nested_classes for', normalized[:for]),
+          name: Conventions.constant_name('mixins.nested_classes name', normalized[:name]),
+          superclass: (Conventions.absolute_name('mixins.nested_classes superclass', normalized[:superclass]) if normalized[:superclass]),
+          includes: parse_modules('include', normalized[:include]),
+          extends: parse_modules('extend', normalized[:extend])
         )
       end
 
@@ -93,13 +95,26 @@ module SteepKit
       )
     end
 
+    def self.normalize_target_key(label, entry)
+      raise Error, "#{label} entries must be mappings" unless entry.is_a?(Hash)
+      raise Error, "#{label} entries cannot set both for and on" if entry.key?(:for) && entry.key?(:on)
+      return entry unless entry.key?(:on)
+
+      entry.merge(for: entry[:on]).tap { |normalized| normalized.delete(:on) }
+    end
+
     def self.validate_entry_keys!(label, entry, required:, allowed:)
       raise Error, "#{label} entries must be mappings" unless entry.is_a?(Hash)
 
       unknown = entry.keys - allowed
       missing = required - entry.keys
-      raise Error, "#{label} entries have unknown keys: #{unknown.join(', ')}" if unknown.any?
+      raise Error, unknown_keys_message(label, unknown) if unknown.any?
       raise Error, "#{label} entries are missing: #{missing.join(', ')}" if missing.any?
+    end
+
+    def self.unknown_keys_message(label, unknown)
+      hint = unknown.include?(true) ? ' (YAML parses unquoted `on:` as boolean `true`; use `for:`)' : ''
+      "#{label} entries have unknown keys: #{unknown.join(', ')}#{hint}"
     end
 
     def self.absolute_name(key, value)
@@ -154,7 +169,7 @@ module SteepKit
       end
     end
 
-    private_class_method :parse_mixins, :parse_list, :parse_superclasses
+    private_class_method :parse_mixins, :parse_list, :parse_superclasses, :unknown_keys_message
 
     def initialize(class_methods: [], aliases: [], nested_classes: [], superclasses: {})
       @class_methods = class_methods.freeze

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 (2026-11-29)
+
+- Replace the YAML-1.1-unsafe `on:` key in `mixins.aliases` and `mixins.nested_classes` with `for:` (Psych parses
+  unquoted `on:` as boolean `true`). Quoted `'on':` remains accepted for backwards compatibility, and unquoted `on:` now
+  reports a clear hint pointing to `for:`.
+
 ## 0.1.0 (2026-11-29)
 
 Initial public release:
