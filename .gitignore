@@ -1,0 +1,13 @@
+/.bundle
+/.gem_rbs_collection
+/.idea
+/.ruby-lsp
+/.vscode
+/.zed
+/bench/results/*
+/coverage/*
+/pkg/*
+/tmp/*
+/vendor/bundle
+.DS_Store
+Gemfile.lock
