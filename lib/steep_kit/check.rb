@@ -1,0 +1,62 @@
+require_relative 'lint_constant_access'
+require_relative 'lint_inline'
+require_relative 'output_plan'
+require_relative 'project'
+require_relative 'project_types'
+require_relative 'rbs_collection'
+require_relative 'signature_kinds'
+require_relative 'source_files'
+
+module SteepKit
+  # Default `steep-kit` gate: runs enabled stages over one shared parse and
+  # stops at the first failure.
+  class Check
+    def initialize(config:, stdout: $stdout, stderr: $stderr)
+      @config = config
+      @stdout = stdout
+      @stderr = stderr
+    end
+
+    def run
+      RbsCollection.new(root: @config.root, stdout: @stdout).run if checks.rbs_collection
+      return 0 unless source_checks_enabled?
+
+      analyses = SourceFiles.new(root: @config.root).analyses(@config.signature_paths)
+      return 1 if checks.lint_inline && !lint_passes?(analyses)
+      return 1 if checks.lint_constant_access && !constant_access_passes?(analyses)
+      return 1 if checks.projected_freshness && !projected_fresh?(analyses)
+
+      0
+    end
+
+    private
+
+    def checks
+      @config.checks
+    end
+
+    def source_checks_enabled?
+      checks.lint_inline || checks.lint_constant_access || checks.projected_freshness
+    end
+
+    def lint_passes?(analyses)
+      LintInline.new(stdout: @stdout, stderr: @stderr).run(analyses).zero?
+    end
+
+    def constant_access_passes?(analyses)
+      LintConstantAccess.new(config: @config, stdout: @stdout, stderr: @stderr).run(analyses).zero?
+    end
+
+    def projected_fresh?(analyses)
+      kinds = SignatureKinds.new(root: @config.root, projected_root: @config.projected_root).call
+      project = Project.new(analyses, signature_kinds: kinds)
+      ProjectTypes.new(config: @config).call(check: true, project:)
+      @stdout.puts("#{@config.projected_root}: up to date")
+      true
+    rescue OutputPlan::StaleError => e
+      @stderr.puts(e.message)
+      @stderr.puts('  run `steep-kit generate` and commit the changes')
+      false
+    end
+  end
+end

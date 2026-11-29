@@ -1,0 +1,181 @@
+require 'prism'
+require 'rbs'
+require 'rubydex'
+require 'uri'
+require_relative 'constant_literal_inference'
+require_relative 'literal_inference'
+require_relative 'paths'
+require_relative 'source_analysis'
+require_relative 'workspace_graph'
+
+module SteepKit
+  # Rubydex-backed key check: every literal `[]`/`fetch` key at every resolved
+  # workspace reference to a record-typed constant must exist in the record.
+  class LintConstantAccess
+    ACCESS_METHODS = %i[[] fetch].freeze
+
+    RecordConstant = Data.define(:fqn, :keys)
+    Reference = Data.define(:path, :line, :column, :record)
+    Violation = Data.define(:path, :line, :fqn, :key, :keys)
+
+    def initialize(config:, stdout: $stdout, stderr: $stderr)
+      @root = config.root.realpath
+      @stdout = stdout
+      @stderr = stderr
+    end
+
+    def run(analyses)
+      records, aliases = scan_constants(analyses)
+      violations = records.empty? ? [] : check(records, aliases, analyses)
+      report(violations)
+      violations.empty? ? 0 : 1
+    end
+
+    private
+
+    def scan_constants(analyses)
+      records = {}
+      aliases = []
+      analyses.each do |analysis|
+        analysis.constant_decls.each do |decl|
+          entry = analysis.constant_table.entry_at(decl.node)
+          register(records, aliases, decl, entry) if entry
+        end
+      end
+      [records, aliases]
+    end
+
+    def register(records, aliases, decl, entry)
+      fqn = entry.qualified_name.delete_prefix('::')
+      if (type = decl.type).is_a?(RBS::Types::Record)
+        records[fqn] = RecordConstant.new(fqn:, keys: (records[fqn]&.keys.to_a | type.all_fields.keys).freeze)
+      elsif (reference = constant_reference(entry.value_node))
+        aliases << { fqn:, name: reference, nesting: entry.nesting }
+      end
+    end
+
+    def constant_reference(node)
+      node = LiteralInference.unwrap_freeze(node)
+      node.slice if node.is_a?(Prism::ConstantReadNode) || node.is_a?(Prism::ConstantPathNode)
+    end
+
+    def check(records, aliases, analyses)
+      graph = WorkspaceGraph.build(@root)
+      expand_aliases(graph, records, aliases)
+      violations(collect_references(graph, records.values), analyses)
+    end
+
+    # One hop only — alias chains stay out of scope.
+    def expand_aliases(graph, records, aliases)
+      aliases.each do |candidate|
+        target = resolve_target(graph, candidate)
+        record = target && records[target.name]
+        next unless record
+
+        records[candidate[:fqn]] ||= RecordConstant.new(fqn: candidate[:fqn], keys: record.keys)
+      end
+    end
+
+    def resolve_target(graph, candidate)
+      name = candidate[:name]
+      nesting = candidate[:nesting]
+      if name.start_with?('::') || nesting.empty?
+        graph[name.delete_prefix('::')]
+      else
+        graph.resolve_constant(name, nesting)
+      end
+    rescue StandardError
+      nil
+    end
+
+    def collect_references(graph, records)
+      records.flat_map do |record|
+        reference_locations(graph, record).filter_map do |location|
+          path = file_path(location)&.then { |file| Paths.relative_within(file, @root) }
+          Reference.new(path:, line: location.start_line + 1, column: location.start_column, record:) if path
+        end
+      end
+    end
+
+    def reference_locations(graph, record)
+      declaration = graph[record.fqn]
+      case declaration
+      when Rubydex::Constant, Rubydex::ConstantAlias, Rubydex::Namespace
+        declaration.references.map(&:location)
+      else
+        []
+      end
+    end
+
+    def file_path(location)
+      uri = location.uri
+      URI.decode_uri_component(uri.delete_prefix('file://')) if uri.start_with?('file://')
+    end
+
+    def violations(references, analyses)
+      analyses_by_path = analyses.to_h { |analysis| [analysis.path, analysis] }
+      found = references.group_by(&:path).flat_map do |path, refs|
+        file_violations(path, refs, analyses_by_path[path])
+      end
+      found.sort_by { |violation| [violation.path, violation.line] }
+    end
+
+    def file_violations(path, refs, analysis)
+      program = parsed_program(path, analysis)
+      return [] unless program
+
+      index = refs.to_h { |ref| [[ref.line, ref.column], ref.record] }
+      violations = []
+      SourceAnalysis.each_node(program) do |node|
+        violation = call_violation(path, index, node) if node.is_a?(Prism::CallNode)
+        violations << violation if violation
+      end
+      violations
+    end
+
+    def parsed_program(path, analysis)
+      (analysis || SourceAnalysis.new(root: @root, path:)).prism.value
+    rescue SourceError, SystemCallError
+      nil
+    end
+
+    def call_violation(path, index, call)
+      key = literal_key(call)
+      return unless key
+
+      record = referenced_record(index, call.receiver)
+      return if record.nil? || record.keys.include?(key)
+
+      Violation.new(path:, line: call.location.start_line, fqn: record.fqn, key:, keys: record.keys)
+    end
+
+    def literal_key(call)
+      return unless ACCESS_METHODS.include?(call.name)
+
+      argument = call.arguments&.arguments&.first
+      argument.unescaped.to_sym if argument.is_a?(Prism::SymbolNode)
+    end
+
+    def referenced_record(index, receiver)
+      location = case receiver
+                 when Prism::ConstantPathNode then receiver.name_loc
+                 when Prism::ConstantReadNode then receiver.location
+                 end
+      index[[location.start_line, location.start_column]] if location
+    end
+
+    def report(violations)
+      if violations.empty?
+        @stdout.puts('lint-constant-access: all record-constant keys resolve')
+      else
+        @stderr.puts("lint-constant-access: #{violations.size} violation(s):")
+        violations.each do |violation|
+          @stderr.puts(
+            "  #{violation.path}:#{violation.line}: :#{violation.key} is not a key of " \
+            "#{violation.fqn} (keys: #{violation.keys.sort.join(', ')})"
+          )
+        end
+      end
+    end
+  end
+end
