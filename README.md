@@ -1,6 +1,6 @@
 # SteepKit
 
-Companion toolkit for Ruby applications and gems typed with **inline RBS** (`# @rbs` / `#:`) and checked by **Steep**.
+Companion toolkit for Ruby applications and gems typed with **inline [RBS](https://github.com/ruby/rbs)** (`# @rbs` / `#:`) and checked by **[Steep](https://github.com/soutaro/steep)**.
 
 The native RBS inline parser reads comments directly from Ruby files, but cannot see what Ruby defines at runtime:
 `Data.define` and `Struct.new` members, class-body `alias` / `alias_method`, unannotated literal constants,
@@ -390,6 +390,20 @@ bundle exec rake build  # pkg/steep-kit-<version>.gem
 ```
 
 Reproducible host CPU, RSS, watch, and LSP retention benchmarks live in [bench/README.md](bench/README.md).
+
+## Acknowledgements
+
+`steep-kit` is a companion layer built on top of the Ruby static typing ecosystem and would not exist without the work
+of its creators and maintainers:
+
+- **[RBS](https://github.com/ruby/rbs)** and **[Steep](https://github.com/soutaro/steep)** — created by
+  **[Soutaro Matsumoto](https://github.com/soutaro)** and contributors. Everything in `steep-kit` builds directly on
+  RBS's inline signature grammar, type environment, and runtime tester, and on Steep's type checker and language server.
+- **[rbs_rails](https://github.com/pocke/rbs_rails)** — created by
+  **[Masataka Pocke Kuwabara](https://github.com/pocke)** and contributors, powering ActiveRecord signature generation.
+- **[Rubydex](https://github.com/Shopify/rubydex)** — by **Shopify**, powering workspace-wide constant and reference
+  checks.
+- **[Prism](https://github.com/ruby/prism)** — by the **Ruby** developers, powering Ruby AST parsing.
 
 ## License
 
