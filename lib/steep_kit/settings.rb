@@ -1,0 +1,96 @@
+require_relative 'error'
+
+module SteepKit
+  module Settings
+    def self.parse_section(name, raw, defaults, strings: [])
+      return defaults if raw.nil?
+      raise Error, "#{name} must be a mapping" unless raw.is_a?(Hash)
+
+      members = defaults.class.members
+      unknown = raw.keys - members
+      raise Error, "#{name} has unknown keys: #{unknown.join(', ')}" if unknown.any?
+
+      overrides = raw.to_h { |key, value| [key, validate_value(name, key, value, strings:)] }
+      defaults.with(**overrides)
+    end
+
+    def self.validate_value(section, key, value, strings:)
+      return validate_string(section, key, value) if strings.include?(key)
+      return value if [true, false].include?(value)
+
+      raise Error, "#{section}.#{key} must be a boolean"
+    end
+
+    def self.validate_string(section, key, value)
+      return nil if value.nil?
+      raise Error, "#{section}.#{key} must be a non-empty string" unless value.is_a?(String) && !value.empty?
+
+      value.freeze
+    end
+    private_class_method :validate_value, :validate_string
+
+    Projections = Data.define(:data_structs, :aliases, :attr_json) do
+      def self.default
+        new(data_structs: true, aliases: true, attr_json: false)
+      end
+
+      def self.parse(raw)
+        Settings.parse_section(:projections, raw, default)
+      end
+    end
+
+    Checks = Data.define(:rbs_collection, :lint_inline, :lint_constant_access, :projected_freshness) do
+      def self.default
+        new(rbs_collection: true, lint_inline: true, lint_constant_access: true, projected_freshness: true)
+      end
+
+      def self.parse(raw)
+        Settings.parse_section(:checks, raw, default)
+      end
+    end
+
+    Steep = Data.define(
+      :literal_constants,
+      :value_classes,
+      :alias_skip,
+      :signature_only_donors,
+      :index_signatures,
+      :compact_completed_typing,
+      :fast_group
+    ) do
+      def self.default
+        new(
+          literal_constants: true,
+          value_classes: true,
+          alias_skip: true,
+          signature_only_donors: true,
+          index_signatures: true,
+          compact_completed_typing: true,
+          fast_group: nil
+        )
+      end
+
+      def self.parse(raw)
+        Settings.parse_section(:steep, raw, default, strings: %i[fast_group])
+      end
+    end
+
+    RbsRails = Data.define(:postgres_arrays, :custom_type_rbs_type, :pure_nilable_readers, :scratch_suffix) do
+      def self.default
+        new(
+          postgres_arrays: true,
+          custom_type_rbs_type: true,
+          pure_nilable_readers: true,
+          scratch_suffix: '_rbs_scratch'
+        )
+      end
+
+      def self.parse(raw)
+        parsed = Settings.parse_section(:rbs_rails, raw, default, strings: %i[scratch_suffix])
+        raise Error, 'rbs_rails.scratch_suffix must be a non-empty string' if parsed.scratch_suffix.nil?
+
+        parsed
+      end
+    end
+  end
+end

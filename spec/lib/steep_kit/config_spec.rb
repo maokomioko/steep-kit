@@ -1,0 +1,191 @@
+RSpec.describe SteepKit::Config do
+  let(:root) { Pathname(Dir.mktmpdir) }
+
+  after { FileUtils.remove_entry(root) if root.exist? }
+
+  describe '.new' do
+    it 'derives donor_paths as the signature paths not covered by checked_paths and freezes' do
+      config = described_class.new(
+        root:,
+        signature_paths: ['app/models', 'app/actions', 'lib/clients'],
+        checked_paths: ['app/actions', 'lib/clients']
+      )
+
+      expect(config.donor_paths).to eq(['app/models'])
+      expect(config).to be_frozen
+    end
+
+    it 'defaults checked_paths to signature_paths when omitted' do
+      config = described_class.new(root:, signature_paths: ['lib'])
+
+      expect(config.checked_paths).to eq(['lib'])
+      expect(config.donor_paths).to eq([])
+    end
+
+    it 'treats coverage as path-segment containment, not string prefixes' do
+      config = described_class.new(root:, signature_paths: ['app'], checked_paths: ['app/actions'])
+      expect(config.donor_paths).to eq(['app'])
+
+      expect { described_class.new(root:, signature_paths: ['app'], checked_paths: ['apple']) }
+        .to raise_error(SteepKit::Error, /checked_paths.*apple/)
+    end
+
+    it 'rejects checked paths outside signature scope' do
+      expect do
+        described_class.new(root:, signature_paths: ['app/actions'], checked_paths: ['lib/clients'])
+      end.to raise_error(SteepKit::Error, %r{checked_paths.*lib/clients})
+    end
+
+    it 'uses empty conventions, default settings, and opt-in attr_json off by default' do
+      config = described_class.new(root:, signature_paths: ['app'])
+
+      expect(config.projected_root).to eq('sig/projected')
+      expect(config.projections).to have_attributes(data_structs: true, aliases: true, attr_json: false)
+      expect(config.checks).to have_attributes(rbs_collection: true, lint_inline: true, lint_constant_access: true, projected_freshness: true)
+      expect(config.steep).to have_attributes(
+        literal_constants: true, value_classes: true, alias_skip: true,
+        signature_only_donors: true, index_signatures: true, compact_completed_typing: true, fast_group: nil
+      )
+      expect(config.rbs_rails).to have_attributes(
+        postgres_arrays: true, custom_type_rbs_type: true, pure_nilable_readers: true, scratch_suffix: '_rbs_scratch'
+      )
+      expect(config.conventions).to be_empty_mixins
+      expect(config.conventions.superclasses).to eq({})
+    end
+
+    context 'with custom settings and formalized mixin conventions' do
+      let(:config) do
+        described_class.new(
+          root:,
+          signature_paths: ['app'],
+          projected_root: 'rbs/projected',
+          projections: { attr_json: true, aliases: false },
+          checks: { lint_constant_access: false },
+          steep: { fast_group: 'app', compact_completed_typing: false },
+          rbs_rails: { pure_nilable_readers: false, scratch_suffix: '_tmp' },
+          mixins: {
+            class_methods: ['Lockable', { include: 'Concern', extend: 'Concern::DSL' }],
+            aliases: [{ on: 'Actions::Base', alias: 'call!', to: 'call', require_typed: true }],
+            nested_classes: [
+              { on: 'Actions::Async', name: 'Worker', include: ['Job'], extend: ['Job::ClassMethods'] },
+              { on: 'Engine::Async', name: 'Worker', superclass: 'Engine::Job' }
+            ]
+          },
+          superclasses: { '::Engine.record_base': 'ApplicationRecord' }
+        )
+      end
+
+      it 'parses custom paths and feature toggles' do
+        expect(config.projected_root).to eq('rbs/projected')
+        expect(config.projections).to have_attributes(attr_json: true, aliases: false, data_structs: true)
+        expect(config.checks).to have_attributes(lint_constant_access: false, lint_inline: true)
+        expect(config.steep).to have_attributes(fast_group: 'app', compact_completed_typing: false)
+        expect(config.rbs_rails).to have_attributes(pure_nilable_readers: false, scratch_suffix: '_tmp')
+      end
+
+      it 'normalizes mixin rules and dynamic superclasses to absolute names' do
+        expect(config.conventions.class_methods).to eq(
+          [
+            SteepKit::Conventions::ClassMethodRule.new(mixin: '::Lockable', extension: '::Lockable::ClassMethods'),
+            SteepKit::Conventions::ClassMethodRule.new(mixin: '::Concern', extension: '::Concern::DSL')
+          ]
+        )
+        expect(config.conventions.aliases).to eq(
+          [SteepKit::Conventions::AliasRule.new(on: '::Actions::Base', alias_name: :call!, target_name: :call, require_typed: true)]
+        )
+        expect(config.conventions.nested_classes).to eq(
+          [
+            SteepKit::Conventions::NestedClassRule.new(on: '::Actions::Async', name: :Worker, superclass: nil, includes: ['::Job'], extends: ['::Job::ClassMethods']),
+            SteepKit::Conventions::NestedClassRule.new(on: '::Engine::Async', name: :Worker, superclass: '::Engine::Job', includes: [], extends: [])
+          ]
+        )
+        expect(config.conventions.superclass_for('Engine.record_base')).to eq('::ApplicationRecord')
+      end
+    end
+
+    it 'rejects malformed mixin conventions' do
+      build = ->(**options) { described_class.new(root:, signature_paths: ['app'], **options) }
+
+      expect { build.call(mixins: ['Lockable']) }.to raise_error(SteepKit::Error, /mixins must be a mapping/)
+      expect { build.call(mixins: { bogus: [] }) }.to raise_error(SteepKit::Error, /mixins has unknown keys: bogus/)
+      expect { build.call(mixins: { class_methods: [42] }) }.to raise_error(SteepKit::Error, /strings or mappings/)
+      expect { build.call(mixins: { aliases: [{ on: 'Actions::Base' }] }) }.to raise_error(SteepKit::Error, /missing: alias, to/)
+      expect { build.call(mixins: { aliases: [{ on: 'Actions::Base', alias: 'BadName', to: 'call' }] }) }.to raise_error(SteepKit::Error, /method name/)
+      expect { build.call(mixins: { nested_classes: [{ on: 'Async', name: 'worker' }] }) }.to raise_error(SteepKit::Error, /constant name/)
+    end
+
+    it 'rejects malformed superclasses and section settings' do
+      build = ->(**options) { described_class.new(root:, signature_paths: ['app'], **options) }
+
+      expect { build.call(superclasses: ['Engine.record_base']) }.to raise_error(SteepKit::Error, /superclasses must be a mapping/)
+      expect { build.call(projections: { attr_json: 'yes' }) }.to raise_error(SteepKit::Error, /must be a boolean/)
+      expect { build.call(rbs_rails: { scratch_suffix: '' }) }.to raise_error(SteepKit::Error, /non-empty string/)
+    end
+
+    it 'rejects malformed path entries' do
+      build = ->(signature_paths) { described_class.new(root:, signature_paths:, checked_paths: []) }
+
+      expect { build.call('app') }.to raise_error(SteepKit::Error, /must be an array/)
+      expect { build.call([nil]) }.to raise_error(SteepKit::Error, /must be strings/)
+      expect { build.call(['']) }.to raise_error(SteepKit::Error, /cannot be empty/)
+      expect { build.call(['/absolute']) }.to raise_error(SteepKit::Error, /must be relative/)
+      expect { build.call(['../escape']) }.to raise_error(SteepKit::Error, /stay inside the repository root/)
+    end
+  end
+
+  describe '.load' do
+    def write_manifest(content, relative: '.steep-kit.yml')
+      target = root.join(relative)
+      FileUtils.mkdir_p(target.dirname)
+      target.write(content)
+    end
+
+    it 'discovers .steep-kit.yml, config/steep_kit.yml, and config/steep-kit.yml in order' do
+      write_manifest("signature_paths: [lib]\n", relative: 'config/steep-kit.yml')
+      expect(described_class.load(root:).config_path).to eq('config/steep-kit.yml')
+
+      write_manifest("signature_paths: [app]\n", relative: 'config/steep_kit.yml')
+      expect(described_class.load(root:).config_path).to eq('config/steep_kit.yml')
+
+      write_manifest("signature_paths: [src]\n", relative: '.steep-kit.yml')
+      expect(described_class.load(root:).config_path).to eq('.steep-kit.yml')
+    end
+
+    it 'installs the loaded config and conventions for the process' do
+      write_manifest(<<~YAML)
+        signature_paths: [app]
+        superclasses:
+          Engine.record_base: ApplicationRecord
+      YAML
+
+      config = described_class.load(root:)
+
+      expect(described_class.current).to be(config)
+      expect(SteepKit::Conventions.current).to be(config.conventions)
+      expect(SteepKit::Conventions.current.superclass_for('Engine.record_base')).to eq('::ApplicationRecord')
+    end
+
+    it 'fails when no manifest exists' do
+      expect { described_class.load(root:) }.to raise_error(SteepKit::Error, /does not exist/)
+    end
+
+    it 'fails on invalid YAML, including disabled aliases' do
+      write_manifest("signature_paths: [\n")
+      expect { described_class.load(root:) }.to raise_error(SteepKit::Error, /invalid steep-kit config/)
+
+      write_manifest("signature_paths: &paths [app]\nchecked_paths: *paths\n")
+      expect { described_class.load(root:) }.to raise_error(SteepKit::Error, /invalid steep-kit config/)
+    end
+
+    it 'fails when the document is not a mapping or has missing/unknown keys' do
+      write_manifest("- app\n")
+      expect { described_class.load(root:) }.to raise_error(SteepKit::Error, /must contain a mapping/)
+
+      write_manifest("checked_paths: [app]\n")
+      expect { described_class.load(root:) }.to raise_error(SteepKit::Error, /missing: signature_paths/)
+
+      write_manifest("signature_paths: [app]\nextra: true\n")
+      expect { described_class.load(root:) }.to raise_error(SteepKit::Error, /unknown keys: extra/)
+    end
+  end
+end
