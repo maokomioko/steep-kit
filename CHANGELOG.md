@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 (2026-12-04)
 
 - Prism 2 support: a mid-edit constant path (`Foo::`) no longer raises `NameError` in literal inference, since Prism 2
   renamed `MissingNodesInConstantPathError` to `ErrorRecoveryNodesInConstantPathError`.
