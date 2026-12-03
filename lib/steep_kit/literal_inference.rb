@@ -26,10 +26,16 @@ module SteepKit
       node.is_a?(Prism::CallNode) && node.name == :freeze && node.receiver ? node.receiver : node
     end
 
+    # What Prism raises on a mid-edit path (`Foo::`): Prism 2 renamed Prism 1's error.
+    MID_EDIT_PATH_ERRORS = %i[MissingNodesInConstantPathError ErrorRecoveryNodesInConstantPathError]
+      .select { |name| Prism::ConstantPathNode.const_defined?(name, false) }
+      .map { |name| Prism::ConstantPathNode.const_get(name, false) }
+      .freeze
+
     # The helper raises on a mid-edit path (`Foo::`).
     def self.constant_type_name(node)
       RBS::AST::Ruby::Helpers::ConstantHelper.constant_as_type_name(node)
-    rescue Prism::ConstantPathNode::MissingNodesInConstantPathError
+    rescue *MID_EDIT_PATH_ERRORS
       nil
     end
 

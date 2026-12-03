@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Prism 2 support: a mid-edit constant path (`Foo::`) no longer raises `NameError` in literal inference, since Prism 2
+  renamed `MissingNodesInConstantPathError` to `ErrorRecoveryNodesInConstantPathError`.
+
 ## 0.1.1 (2026-11-29)
 
 - Replace the YAML-1.1-unsafe `on:` key in `mixins.aliases` and `mixins.nested_classes` with `for:` (Psych parses
