@@ -1,71 +1,136 @@
 # Changelog
 
+All notable changes to `steep-kit` are documented here, focusing on what changed and the problems driving each
+release.
+
+## 0.2.1 (2026-12-28)
+
+Follow-up fix for `ActiveSupport::Concern` files included in `checked_paths`.
+
+- **Typecheck `class_methods` blocks inside checked concerns:** `0.2.0` routed `class_methods do ... end` definitions
+  into nested `ClassMethods` modules so callers could see them, but Steep still checked the block body against the
+  outer concern module when the concern itself was checked. Steep now evaluates those blocks in the `ClassMethods`
+  context (under `steep.concern_class_methods`), eliminating false-positive `UndeclaredMethodDefinition` and
+  `NoMethod` errors inside concerns.
+
 ## 0.2.0 (2026-12-28)
 
-### Fixed
+Major usability release driven by real-world Rails monoliths, modular Packwerk/Hanami apps, and inline-typed gems:
+removes recurring handwritten RBS/YAML boilerplate, supports publishing classic gem signatures from inline sources,
+catches shadowed type names, and closes common `rbs_rails` gaps.
 
-- `Passes::AttrJson`: treat `default: AttrJson::AttributeDefinition::NO_DEFAULT_PROVIDED` as no default (nilable reader),
-  inherit `array:` / `default:` from enclosing `with_options` blocks, and preserve `::Array[untyped]` for untyped array
-  attributes (`:json`, custom types).
-- `RbsCollection`: isolate `GIT_*` hook environment variables while running `rbs collection install`.
-- `Watch`: collapse overlapping parent/child directories and watch static glob roots cleanly.
-- `Runtime`: retain backtrace frames from any directory inside the repository root (including `packs/`, `slices/`,
-  and `adapters/`) and load configured `libraries:` and `gem_signatures:`.
-- `RbsRailsScratch`: skip overwriting `path_helpers.rbs` on targeted `steep-kit rbs-rails Model` runs and clean up
-  stale generated signatures when a targeted model has moved paths.
-- Unpin `prism` from `~> 1.9` in the development `Gemfile` so CI tests against Prism 2.x.
+### Less boilerplate for Ruby & Rails idioms
 
-### Added
+Inline RBS previously required handwritten stub files or YAML rules for everyday Ruby and Rails patterns:
 
-- **Implicit parent namespaces (`steep.implicit_namespaces`):** synthesize missing parent `module` declarations in
-  memory for compact-path Ruby declarations (e.g. Zeitwerk directories), eliminating handwritten `namespaces.rbs` files.
-- **`extend self` & `ActiveSupport::Concern` (`steep.extend_self`, `steep.concern_class_methods`):**
-  resolve `extend self` to the enclosing module, route `class_methods do` definitions into nested `ClassMethods`, and
-  automatically infer `extend ::<Concern>::ClassMethods` (including transitive concern dependencies) on includers of
-  Ruby-declared `ActiveSupport::Concern` modules without YAML config.
-- **Config globs, exclusions, shared host config, and `Config#apply_to`:** support glob patterns in `signature_paths` /
-  `checked_paths`, `exclude_paths:`, `libraries:`, `gem_signatures:`, `emit_path:`, and single-call `STEEP_KIT.apply_to(self)`
-  Steepfile wiring.
-- **Shadowed inline type lint (`checks.lint_shadowed_types`):** flag relative inline RBS type names silently captured
-  by an enclosing namespace when a top-level constant with the same name exists.
-- **Expanded `LiteralInference` and `LintConstantAccess`:** infer `Regexp`/`Rational`/`Complex` literals, splatted array
-  constants (`[*A, *B]`), double-splat records (`{ **BASE, key: val }`), and record-constant helpers (`[]`, `fetch`,
-  `values_at`, `slice`, `except`, `merge`, `keys`, `values`, `invert`); lint literal symbol keys on `values_at`,
-  `slice`, `except`, `key?`, `has_key?`, `include?`, and `member?`.
-- **Opt-in projections:** `projections.action_mailer`, `projections.current_attributes`, and declarative
-  `projections.macros`.
-- **`rbs_rails` upgrades:** concern-defined scope recording (`SteepKit::RbsRailsScopes` + `rbs_rails.concern_scopes`),
-  STI `GeneratedRelationMethods` inheritance (`rbs_rails.sti_relation_methods`), duplicate method deduplication
-  (`rbs_rails.dedupe_methods`), optional `path_helpers` / `load_schema: false`, and custom `rbs_rails.command` for
-  non-Rails ActiveRecord apps.
-- **`steep-kit emit`:** emit and `--check` a single distributable classic RBS file (`sig/<gem>.rbs`) from inline RBS
-  sources, projections, and mixin rules, with automatic freshness checking in `steep-kit` when `emit_path:` is
-  configured.
+- **Implicit parent namespaces (`steep.implicit_namespaces`, on by default):** Zeitwerk-style compact declarations
+  (`class Avo::Actions::Users::Create`) no longer require a handwritten `namespaces.rbs` file — missing parent
+  `module` declarations are synthesized in memory from Ruby sources while typos in classic `.rbs` files still fail.
+- **Automatic `ActiveSupport::Concern` class methods (`steep.concern_class_methods`, on by default):** Eliminates
+  manual `mixins.class_methods` YAML entries for standard concerns — `class_methods do ... end` blocks are parsed into
+  nested `ClassMethods` modules instead of instance methods, and includers automatically receive
+  `extend ::<Concern>::ClassMethods` (including transitive concern dependencies).
+- **`extend self` support (`steep.extend_self`, on by default):** Idiomatic `extend self` inside a module previously
+  triggered `MixinNonConstantModule` and hid singleton methods. It now resolves automatically to
+  `extend ::<EnclosingModule>`.
+- **Opt-in `ActionMailer` and `CurrentAttributes` projections (`projections.action_mailer`,
+  `projections.current_attributes`):** Generates class-level delivery methods from public inline-typed mailer actions
+  and singleton/instance accessors from `CurrentAttributes` `attribute` declarations without handwritten stubs.
+- **Declarative custom DSL macros (`projections.macros`, opt-in):** Lets you project RBS signatures from
+  codebase-specific macros using `members:` and `per_symbol_arg:` templates (`{{name}}`, `{{class}}`) instead of
+  maintaining handwritten reopenings.
+
+### Modular apps, single-source config & gem publishing
+
+Scaling beyond single-directory apps and publishing inline-typed gems previously required duplicating paths across
+files and maintaining classic `.rbs` files by hand:
+
+- **Globs and exclusions (`signature_paths`, `checked_paths`, `exclude_paths`):** Supports Packwerk packs, Hanami
+  slices, and similar layouts without enumerating every directory manually, and lets you exclude legacy subtrees.
+- **One-call `Steepfile` and runtime wiring (`libraries`, `gem_signatures`, `STEEP_KIT.apply_to(self)`):** Define
+  stdlib libraries and gem signature paths once in `.steep-kit.yml` and wire both `Steepfile` (checked, excluded, and
+  silent donor paths) and `SteepKit::Runtime` from the same config.
+- **Distributable classic RBS for gems (`steep-kit emit`, `emit_path`):** Gems authored with inline RBS still need to
+  ship classic `.rbs` files for downstream consumers. `steep-kit emit` compiles inline sources, enabled projections,
+  and mixin rules into a single `sig/<gem>.rbs` (omitting `private` methods unless `--include-private` is passed), and
+  `steep-kit` verifies it stays up to date in CI when `emit_path:` is configured.
+
+### Stricter checks & broader constant inference
+
+- **Catch shadowed inline type names (`checks.lint_shadowed_types`, on by default):** In RBS, writing a bare `String`
+  inside `module Core` silently binds to `Core::String` instead of `::String`, causing confusing errors downstream.
+  The gate now flags shadowed relative type names and tells you to anchor them as `::String`.
+- **Richer constant inference:** Constants built from `Regexp`/`Rational`/`Complex` literals, splatted arrays
+  (`[*A, *B]`), merged records (`{ **BASE, key: val }`), or record hash helpers (`[]`, `fetch`, `values_at`, `slice`,
+  `except`, `merge`, `keys`, `values`, `invert`) now stay typed instead of falling back to `untyped`.
+- **Broader record-key linting (`lint-constant-access`):** Previously only checked `[]` and `fetch` for invalid
+  literal symbol keys; now also catches unknown keys passed to `values_at`, `slice`, `except`, `key?`, `has_key?`,
+  `include?`, and `member?`.
+
+### ActiveRecord & `rbs_rails` improvements
+
+`rbs_rails` misses several common ActiveRecord patterns and assumes a standard Rails layout:
+
+- **Concern-defined scopes (`rbs_rails.concern_scopes`, on by default):** Scopes declared inside
+  `ActiveSupport::Concern` `included do` blocks are recorded during regeneration (automatically via the bundled Rails
+  task, or via `SteepKit::RbsRailsScopes` in standalone setups) and emitted on both the model class and its relation
+  module.
+- **STI relation inheritance (`rbs_rails.sti_relation_methods`, on by default):** Single-table inheritance subclasses
+  now include their parent's `GeneratedRelationMethods` so chained parent scopes typecheck on subclasses.
+- **Duplicate method deduplication (`rbs_rails.dedupe_methods`, on by default):** Removes duplicate method definitions
+  emitted inside the same class or module frame so Steep accepts generated signatures cleanly.
+- **Non-Rails ActiveRecord support (`rbs_rails.command`, `rbs_rails.path_helpers`):** Supports custom regeneration
+  commands for Hanami/Sinatra apps, optional `path_helpers.rbs` generation, and `load_schema: false` on
+  `SteepKit::RbsRailsScratch` when the schema is loaded externally.
+
+### Fixes
+
+- **Accurate `attr_json` projections:** `default: AttrJson::AttributeDefinition::NO_DEFAULT_PROVIDED` now projects as
+  nilable, attributes inside `with_options` blocks inherit `array:` and `default:`, and untyped array attributes (such
+  as `:json` or custom types) preserve `::Array[untyped]` instead of collapsing to bare `untyped`.
+- **Reliable `steep-kit` runs inside Git hooks:** Git pre-commit and pre-push hooks export repository-local `GIT_*`
+  environment variables that broke nested git commands during `rbs collection install`. Those variables are now
+  isolated during the collection check.
+- **Cleaner targeted `steep-kit rbs-rails Model` runs:** Regenerating individual models no longer overwrites
+  `path_helpers.rbs`, and stale signatures left behind after a targeted model moves to a new path are removed
+  automatically.
+- **Nested paths in `steep-kit watch`:** Overlapping parent and child directories (including static roots derived from
+  globs) are collapsed before watching so file watchers are not registered redundantly.
+- **Complete backtraces in `SteepKit::Runtime`:** Runtime mismatch reports now retain backtrace frames from any
+  directory inside the repository root (such as `packs/`, `slices/`, and `adapters/`) rather than only `app/`, `lib/`,
+  `spec/`, and `test/`.
 
 ## 0.1.2 (2026-12-04)
 
-- Prism 2 support: a mid-edit constant path (`Foo::`) no longer raises `NameError` in literal inference, since Prism 2
-  renamed `MissingNodesInConstantPathError` to `ErrorRecoveryNodesInConstantPathError`.
+Compatibility fix for Prism 2 in live editor/LSP sessions.
+
+- **Prevent `NameError` on incomplete constant paths:** Typing a mid-edit constant path such as `Foo::` crashed
+  constant inference under Prism 2 because Prism 2 renamed its error-recovery exception. Both Prism 1 and Prism 2
+  recovery errors are now rescued.
 
 ## 0.1.1 (2026-11-29)
 
-- Replace the YAML-1.1-unsafe `on:` key in `mixins.aliases` and `mixins.nested_classes` with `for:` (Psych parses
-  unquoted `on:` as boolean `true`). Quoted `'on':` remains accepted for backwards compatibility, and unquoted `on:` now
-  reports a clear hint pointing to `for:`.
+Configuration usability fix for Ruby's YAML parser.
+
+- **Rename `on:` to `for:` in mixin rules:** Ruby's YAML 1.1 parser (`Psych`) parses unquoted `on:` as boolean `true`,
+  breaking `mixins.aliases` and `mixins.nested_classes` rules. Replaced `on:` with `for:`, kept quoted `'on':` working
+  for backwards compatibility, and added a clear error hint when unquoted `on:` is used.
 
 ## 0.1.0 (2026-11-29)
 
-Initial public release:
+Initial public release — a companion toolkit for adopting inline RBS and Steep in Ruby apps and gems without fighting
+runtime metaprogramming, slow incremental checks, or signature drift.
 
-- Inline RBS projection (`steep-kit generate` / `watch`) for `Data.define` / `Struct.new` value classes, class-body
-  `alias` / `alias_method`, and opt-in `attr_json` accessors.
-- In-memory literal and record-hash constant inference, value-class superclasses, configurable dynamic superclasses, and
-  opt-in declarative mixin contracts (`mixins.class_methods`, `mixins.aliases`, `mixins.nested_classes`).
-- Pre-push / CI gate (`steep-kit`): frozen `rbs_collection` check, inline grammar lint (including configured required
-  method-type checks), Rubydex-backed record-constant key lint, and `sig/projected` freshness check.
-- Guarded Steep performance and memory optimizations (`signature_only_donors`, `index_signatures`,
-  `compact_completed_typing`) configured via `SteepKit::Steep.setup`.
-- `steep-kit fast` wrapper for fast `--validate=skip` body checks with strict path/glob validation.
-- Optional `rbs_rails` scratch-database regeneration (`db/schema.rb` and `db/structure.sql`) and standalone ActiveRecord
-  `SteepKit::RbsRailsPostprocess`.
-- Optional `SteepKit::Runtime` (`require 'steep_kit/runtime'`) for runtime inline-RBS verification in test suites.
+- **Runtime metaprogramming projections (`steep-kit generate` / `watch`):** Generates classic RBS under
+  `sig/projected` for `Data.define` / `Struct.new` value classes, class-body `alias` / `alias_method`, and opt-in
+  `attr_json` accessors.
+- **In-memory inference & mixin contracts (`SteepKit::Steep.setup`):** Infers literal and symbol-keyed record
+  constants, resolves value-class and configured dynamic superclasses, and supports opt-in declarative mixin contracts
+  (`mixins.class_methods`, `mixins.aliases`, `mixins.nested_classes`).
+- **Pre-push & CI gate (`steep-kit`):** Keeps `rbs_collection` synced with its lockfile, lints inline RBS grammar
+  pitfalls, validates record-constant key lookups workspace-wide via Rubydex, and enforces `sig/projected` freshness.
+- **Steep speed & memory optimizations:** Version-guarded patches for signature-only donor groups, path-indexed
+  signature lookups, and completed-typing compaction, plus `steep-kit fast` for targeted body checks.
+- **Optional Rails & runtime test tooling:** Scratch-database `steep-kit rbs-rails` regeneration with standalone
+  ActiveRecord post-processing (`SteepKit::RbsRailsPostprocess`), and `SteepKit::Runtime` for verifying inline RBS
+  against live values during test runs.
