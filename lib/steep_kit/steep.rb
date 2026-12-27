@@ -5,6 +5,7 @@ Encoding.default_external = Encoding::UTF_8
 
 require_relative 'alias_skip'
 require_relative 'concern_class_methods'
+require_relative 'concern_class_methods/steep_patch'
 require_relative 'config'
 require_relative 'constant_literal_inference'
 require_relative 'dynamic_superclasses'
@@ -33,6 +34,7 @@ module SteepKit
         SignatureIndex.install!(stderr:)
       end
       SourceCache.install!(stderr:) if settings.compact_completed_typing
+      ConcernClassMethods::SteepPatch.install!(stderr:) if settings.concern_class_methods
     end
   end
 end

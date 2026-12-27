@@ -1,3 +1,6 @@
+require 'open3'
+require 'rbconfig'
+
 RSpec.describe SteepKit::ConcernClassMethods do
   let(:concern_source) do
     <<~RUBY
@@ -30,6 +33,47 @@ RSpec.describe SteepKit::ConcernClassMethods do
         include Searches::Audit
       end
     RUBY
+  end
+
+  let(:checked_concern_source) do
+    <<~RUBY
+      module Core
+        module Store
+          extend ActiveSupport::Concern
+
+          PREFIX = 'k'.freeze
+
+          class_methods do
+            # @rbs (::String key) -> ::String
+            def fetch(key) = build_key(key)
+
+            private
+
+            # @rbs (::String key) -> ::String
+            def build_key(key) = "\#{PREFIX}_\#{key}"
+          end
+        end
+      end
+    RUBY
+  end
+
+  let(:steepfile) do
+    <<~RUBY
+      require 'steep_kit/steep'
+      STEEP_KIT = SteepKit::Steep.setup(root: __dir__)
+      target :app do
+        disable_collection
+        signature 'sig'
+        STEEP_KIT.apply_to(self)
+      end
+    RUBY
+  end
+
+  def run_steep(source)
+    lib = File.expand_path('../../../lib', __dir__)
+    command = [RbConfig.ruby, '-I', lib, Gem.bin_path('steep', 'steep'), 'check', '--no-daemon', '-j', '1']
+    files = { 'Steepfile' => steepfile, 'app/store.rb' => source, 'sig/as.rbs' => "module ActiveSupport\n  module Concern\n  end\nend\n" }
+    with_fixture(files) { |root| Open3.capture3(*command, chdir: root) }
   end
 
   def resolve_concern(source)
@@ -69,5 +113,14 @@ RSpec.describe SteepKit::ConcernClassMethods do
 
     expect(singleton.methods.fetch(:call).method_types.map(&:to_s)).to eq(['(::String term) -> ::Array[::String]'])
     expect(singleton.methods.fetch(:audit_count).method_types.map(&:to_s)).to eq(['() -> ::Integer'])
+  end
+
+  it 'typechecks checked `class_methods do` bodies in the ClassMethods module context' do
+    stdout, stderr, status = run_steep(checked_concern_source)
+    expect(status.exitstatus).to eq(0), stdout + stderr
+
+    bad_stdout, _, bad_status = run_steep(checked_concern_source.sub('build_key(key)', '123'))
+    expect(bad_status.exitstatus).to eq(1)
+    expect(bad_stdout).to include('Ruby::MethodBodyTypeMismatch')
   end
 end

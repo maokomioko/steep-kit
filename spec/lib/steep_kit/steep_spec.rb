@@ -17,6 +17,7 @@ RSpec.describe 'steep_kit/steep' do # rubocop:disable RSpec/DescribeClass -- a r
       allow(SteepKit::TypeNameResolver).to receive(:install!)
       allow(SteepKit::SignatureIndex).to receive(:install!)
       allow(SteepKit::SourceCache).to receive(:install!)
+      allow(SteepKit::ConcernClassMethods::SteepPatch).to receive(:install!)
     end
 
     it 'loads config and installs only the enabled Steep patches' do
@@ -27,6 +28,7 @@ RSpec.describe 'steep_kit/steep' do # rubocop:disable RSpec/DescribeClass -- a r
         expect(SteepKit::SignatureOnly).to have_received(:install!)
         expect(SteepKit::TypeNameResolver).to have_received(:install!)
         expect(SteepKit::SignatureIndex).to have_received(:install!)
+        expect(SteepKit::ConcernClassMethods::SteepPatch).to have_received(:install!)
         expect(SteepKit::SourceCache).not_to have_received(:install!)
       end
     end
