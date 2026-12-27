@@ -1,4 +1,6 @@
 require 'rbs'
+require_relative 'concern_class_methods'
+require_relative 'config'
 require_relative 'conventions'
 require_relative 'rbs_builder'
 
@@ -136,7 +138,7 @@ module SteepKit
       end
 
       def resolve_type_names(...)
-        MixinInference::Installer.new(self).call unless MixinInference.conventions.empty_mixins?
+        MixinInference::Installer.new(self).call unless MixinInference.conventions.empty_mixins? && !Config.steep_settings.concern_class_methods
 
         super
       end

@@ -1,6 +1,7 @@
 require_relative 'config'
 require_relative 'error'
 require_relative 'generate'
+require_relative 'path_patterns'
 require_relative 'paths'
 
 module SteepKit
@@ -49,16 +50,9 @@ module SteepKit
     end
 
     def watched_directories
-      directories = @config.signature_paths.map do |path|
-        absolute = @config.root.join(path)
-        raise Error, "signature path does not exist: #{path}" unless absolute.exist?
-
-        (absolute.directory? ? absolute : absolute.dirname).to_s
-      end
       signatures = @config.root.join('sig')
       signatures.mkpath
-      directories << signatures.to_s
-      directories.uniq
+      PathPatterns.collapse_directories([*@config.watch_roots, signatures.to_s])
     end
   end
 end

@@ -59,6 +59,16 @@ RSpec.describe SteepKit::CLI do
       end
     end
 
+    it 'emits classic RBS via the emit subcommand' do
+      with_fixture({ 'lib/demo.rb' => "class Demo\n  # @rbs () -> ::String\n  def name = 'demo'\nend\n" }, "signature_paths: [lib]\n") do |root|
+        expect(cli_for(root).run(%w[emit --help])).to eq(0)
+        expect(stdout.string).to include('Usage: steep-kit emit')
+        expect(cli_for(root).run(%w[emit --out=sig/demo.rbs])).to eq(0)
+        expect(stdout.string).to include('emit: wrote sig/demo.rbs')
+        expect(cli_for(root).run(%w[emit --out=sig/demo.rbs --check])).to eq(0)
+      end
+    end
+
     it 'prints version, usage, fast usage, and unknown command errors' do
       with_fixture do |root|
         expect(cli_for(root).run(['--version'])).to eq(0)

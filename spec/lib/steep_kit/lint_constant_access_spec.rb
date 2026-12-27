@@ -109,5 +109,24 @@ RSpec.describe SteepKit::LintConstantAccess do
       expect(status).to eq(0)
       expect(stdout).to include('all record-constant keys resolve')
     end
+
+    it 'checks literal symbol keys passed to values_at, slice, except, and key?' do
+      status, _, stderr = run_lint(
+        'app/constants/orders.rb' => constants_source,
+        'app/actions/export.rb' => <<~RUBY
+          class Export
+            def call
+              Orders::STATUSES.values_at(:draft, :bogus)
+              Orders::STATUSES.except(:nope)
+              Orders::STATUSES.slice(:pending, :missing)
+              Orders::STATUSES.key?(:ghost)
+            end
+          end
+        RUBY
+      )
+
+      expect(status).to eq(1)
+      expect(stderr).to include('lint-constant-access: 4 violation(s):', ':bogus', ':nope', ':missing', ':ghost')
+    end
   end
 end

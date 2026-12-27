@@ -16,10 +16,13 @@ module SteepKit
       def initialize(environment)
         @environment = environment
         @resolver = RBS::Resolver::TypeNameResolver.build(environment)
-        @known_leaves = MixinInference.known_leaves
+        @concerns = Config.steep_settings.concern_class_methods ? ConcernClassMethods.index(environment, @resolver) : ConcernClassMethods::Index.empty
+        @known_leaves = MixinInference.known_leaves | @concerns.leaves
       end
 
       def call
+        return if @known_leaves.empty? && MixinInference.known_superclasses.empty?
+
         namespaces = []
         reopenings = environment.class_decls.flat_map do |name, entry|
           declarations = reopenings_for(name, entry)
@@ -38,13 +41,16 @@ module SteepKit
         return [] unless super_class || entry.each_decl.any? { |decl| decl.members.any? { |member| possible_known_mixin?(member) } }
 
         members = resolved_members(entry)
-        return [] unless super_class || MixinInference.includes_known_mixin?(members)
+        return [] unless super_class || MixinInference.includes_known_mixin?(members) || @concerns.matched?(name, members)
 
-        inferred = MixinInference.inferred_members(members, super_class)
-        declarations = []
-        declarations << reopening(entry, name, inferred) if inferred.any?
-        nested_reopenings(name, members, super_class).each { |decl| declarations << decl }
-        declarations
+        inferred = inferred_for(name, members, super_class)
+        declarations = inferred.any? ? [reopening(entry, name, inferred)] : []
+        declarations.concat(nested_reopenings(name, members, super_class))
+      end
+
+      def inferred_for(name, members, super_class)
+        configured = MixinInference.inferred_members(members, super_class)
+        configured + @concerns.extensions_for(name, members, existing: configured)
       end
 
       def nested_reopenings(namespace_name, members, super_class)

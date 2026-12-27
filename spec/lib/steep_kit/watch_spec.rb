@@ -93,5 +93,14 @@ RSpec.describe SteepKit::Watch do
         expect { watch.run }.to raise_error(SteepKit::Error, 'signature path does not exist: lib/newpkg')
       end
     end
+
+    it 'collapses overlapping parent and child directories when computing watch roots' do
+      %w[lib/core/a.rb lib/providers/b.rb lib/providers.rb].each do |rel|
+        root.join(rel).tap { |file| file.dirname.mkpath }.write('')
+      end
+      config = SteepKit::Config.new(root:, signature_paths: %w[lib/core lib/providers lib/providers.rb])
+
+      expect(config.watch_roots).to eq([root.join('lib').to_s])
+    end
   end
 end

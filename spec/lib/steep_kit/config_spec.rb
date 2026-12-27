@@ -133,6 +133,54 @@ RSpec.describe SteepKit::Config do
       expect { build.call(['/absolute']) }.to raise_error(SteepKit::Error, /must be relative/)
       expect { build.call(['../escape']) }.to raise_error(SteepKit::Error, /stay inside the repository root/)
     end
+
+    it 'expands glob patterns in signature_paths and checked_paths while skipping empty dirs and applying exclude_paths' do
+      %w[packs/a/operations/op.rb packs/a/public/models/m.rb packs/b/operations/b.rb packs/empty/operations/.keep].each do |rel|
+        root.join(rel).tap { |file| file.dirname.mkpath }.write('')
+      end
+
+      config = described_class.new(
+        root:,
+        signature_paths: ['packs/*/{public/,}{models,operations}'],
+        checked_paths: ['packs/*/{public/,}operations'],
+        exclude_paths: ['packs/b/operations']
+      )
+
+      expect(config.signature_paths).to eq(%w[packs/a/operations packs/a/public/models])
+      expect(config.checked_paths).to eq(%w[packs/a/operations])
+      expect(config.donor_paths).to eq(%w[packs/a/public/models])
+      expect(config.watch_roots).to eq([root.join('packs').to_s])
+    end
+
+    it 'resolves libraries, emit_path, and gem_signatures from loaded specs' do
+      gem_dir = root.join('vendor_gem')
+      gem_dir.join('sig').mkpath
+      gem_dir.join('sig/demo-client.rbs').write("module Demo\nend\n")
+      spec = Struct.new(:full_gem_path).new(gem_dir.to_s)
+
+      config = described_class.new(
+        root:, signature_paths: ['app'], libraries: %w[ipaddr socket],
+        emit_path: 'sig/app.rbs', gem_signatures: ['demo-client', { gem: 'demo-client', path: 'sig/demo-client.rbs' }]
+      )
+
+      expect(config.libraries).to eq(%w[ipaddr socket])
+      expect(config.emit_path).to eq('sig/app.rbs')
+      expect(config.gem_signature_paths(specs: { 'demo-client' => spec })).to eq(['vendor_gem/sig/demo-client.rbs'])
+    end
+
+    it 'wires libraries, gem signatures, checked/excluded paths, and silent donors via #apply_to' do
+      require 'steep'
+      root.join('vendor_gem/sig').mkpath
+      root.join('vendor_gem/sig/demo.rbs').write("module Demo\nend\n")
+      specs = { 'demo' => Struct.new(:full_gem_path).new(root.join('vendor_gem').to_s) }
+      config = described_class.new(root:, signature_paths: %w[app lib], checked_paths: ['app'], exclude_paths: ['app/legacy'], libraries: ['ipaddr'], gem_signatures: ['demo'])
+      project = Steep::Project.new(steepfile_path: root.join('Steepfile'))
+      Steep::Project::DSL.new(project:).target(:app) { config.apply_to(self, specs:) }
+
+      expect(project.targets.first.options.libraries).to include('ipaddr')
+      expect(project.targets.first.signature_pattern.patterns).to include('vendor_gem/sig/demo.rbs', 'sig/projected')
+      expect([project.targets.first.inline_source_pattern.ignores, project.targets.first.groups.first.inline_source_pattern.ignores]).to eq([['app/legacy'], %w[app app/legacy]])
+    end
   end
 
   describe '.load' do

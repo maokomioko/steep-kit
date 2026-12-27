@@ -11,13 +11,15 @@ retention, drifted `rbs_rails` schemas, and runtime/signature drift.
 `steep-kit` closes those gaps in four places:
 
 1. **Projected classic RBS (`sig/projected`)** for runtime definitions that need reopenings (`Data.define` / `Struct.new`,
-   `alias` / `alias_method`, and opt-in `attr_json`), with incremental `watch` support.
+   `alias` / `alias_method`, and opt-in `attr_json`, `action_mailer`, `current_attributes`, and declarative `macros`),
+   with incremental `watch` support and single-file classic gem RBS emission (`steep-kit emit`).
 2. **In-memory RBS & Steep enhancements** loaded from your `Steepfile` via `SteepKit::Steep.setup`: literal/record
-   constant inference, value-class and dynamic superclasses, opt-in mixin runtime contracts, plus Steep performance and
-   memory optimizations (signature-only donor groups, path-indexed signature lookups, completed-typing compaction).
+   constant inference, implicit/Zeitwerk parent namespaces, `extend self`, `ActiveSupport::Concern` `class_methods do`
+   blocks, value-class and dynamic superclasses, opt-in mixin runtime contracts, plus Steep performance and memory
+   optimizations (signature-only donor groups, path-indexed signature lookups, completed-typing compaction).
 3. **A single pre-push / CI gate (`steep-kit`)** that keeps `rbs_collection` installed from its lockfile, lints inline
-   grammar pitfalls, checks every literal key access against record-typed constants across the whole workspace with
-   Rubydex, and enforces `sig/projected` freshness.
+   grammar pitfalls and shadowed relative type names, checks every literal key access against record-typed constants
+   across the whole workspace with Rubydex, and enforces `sig/projected` freshness.
 4. **Optional developer tooling**: `steep-kit fast` for targeted Steep body checks, deterministic scratch-DB
    `rbs_rails` regeneration and ActiveRecord post-processing, and `SteepKit::Runtime` for runtime RBS verification in
    test suites.
@@ -141,26 +143,46 @@ For an application adopting Steep incrementally, split `signature_paths` into fu
 silent donor paths (anything in `signature_paths` not covered by `checked_paths`):
 
 ```yaml
-# config/steep_kit.yml
+# config/steep_kit.yml — literal paths or globs (Packwerk, Hanami slices, etc.)
 signature_paths:
   - app/constants
   - app/models
-  - app/actions
+  - packs/*/{public/,}{models,operations,services}
 
 checked_paths:
   - app/constants
-  - app/actions
+  - packs/*/{public/,}{operations,services}
+
+exclude_paths:
+  - packs/legacy
 ```
 
-When `checked_paths` is omitted, it defaults to `signature_paths`.
+Use repository-relative directories, `.rb` files, or glob patterns. `signature_paths` is required; each
+`checked_paths` entry must equal or lie under a signature path. Omit `checked_paths` to check every source.
+Glob patterns expand to existing `.rb` files and directories containing `.rb` files, and `watch` collapses
+overlapping watch roots automatically.
+
+Optional `libraries:` and `gem_signatures:` keep `Steepfile` and `SteepKit::Runtime` in sync (useful for stdlib
+libraries and single-file client gem RBS inside multi-purpose repositories):
+
+```yaml
+libraries:
+  - ipaddr
+  - socket
+
+gem_signatures:
+  - my-client-gem                                    # defaults to sig/<gem>.rbs in the gem's full_gem_path
+  - { gem: my-service-client, path: sig/client.rbs }
+```
 
 Keep handwritten signatures outside `projected_root` (default `sig/projected`). **`generate` and `watch`
 remove `.rbs` files there that are no longer in the generated output.**
 
 ### 2. Wire your `Steepfile`
 
-Keep only the `signature` lines for directories you use. The donor group excludes checked paths so
-a checked subdirectory can sit inside a larger donor tree.
+`apply_to(self)` wires configured `libraries`, `gem_signatures`, `projected_root`, `checked_paths`, `exclude_paths`,
+and (when `donor_paths` is non-empty) a silent `:donors` group in one call. Add only your own handwritten /
+`rbs_rails` signature directories and diagnostic overrides:
 
 ```ruby
 require 'steep_kit/steep'
@@ -170,25 +192,16 @@ STEEP_KIT = SteepKit::Steep.setup(root: __dir__)
 target :app do
   implicitly_returns_nil!
 
+  STEEP_KIT.apply_to(self)
   signature 'sig/handwritten'
   signature 'sig/rbs_rails'
-  signature STEEP_KIT.projected_root
-
-  STEEP_KIT.checked_paths.each { |path| check path, inline: true }
-
-  if STEEP_KIT.donor_paths.any?
-    group :donors do
-      STEEP_KIT.donor_paths.each { |path| check path, inline: true }
-      STEEP_KIT.checked_paths.each { |path| ignore path, inline: true }
-
-      configure_code_diagnostics(Steep::Diagnostic::Ruby.silent)
-    end
-  end
 end
 ```
 
 `SteepKit::Steep.setup` pins `Encoding.default_external` to UTF-8 (preventing crashes on non-ASCII bytes under POSIX
-locales), loads your config, registers active conventions, and installs only the enabled Steep patches.
+locales), loads your config, registers active conventions, and installs only the enabled Steep patches. All config
+accessors (`libraries`, `gem_signature_paths`, `projected_root`, `checked_paths`, `donor_paths`, `exclude_paths`)
+remain available if you prefer custom wiring.
 
 ### 3. Generate locally, verify in CI
 
@@ -212,6 +225,7 @@ Run from the repository root:
 ```sh
 bundle exec steep-kit                                  # run enabled gate stages
 bundle exec steep-kit generate                         # write projected RBS files
+bundle exec steep-kit emit [--out=PATH] [--check]      # emit classic gem RBS from inline sources
 bundle exec steep-kit watch                            # regenerate projections on file changes
 bundle exec steep-kit fast -j 2 'lib/**/*.rb'          # check Ruby bodies matching a quoted glob
 bundle exec steep-kit rbs-rails [Model ...]            # regenerate sig/rbs_rails via scratch DB
@@ -219,10 +233,15 @@ bundle exec steep-kit --version                        # print version
 ```
 
 - **`steep-kit` (the gate):** runs enabled stages over one shared parse and stops on the first failure:
-  1. `rbs-collection` — checks `rbs_collection.lock.yaml` availability and installs from the lockfile if missing (skipped automatically when `rbs_collection.yaml` is absent).
+  1. `rbs-collection` — clears hook `GIT_*` env vars and verifies the [locked collection](#3-generate-locally-verify-in-ci).
   2. `lint-inline` — reports native inline parser diagnostics plus inline grammar pitfalls (`SingletonClassDef`, `SingletonClassMember`, `ValueClassBlockDef`, and configured `RequiredMethodType` rules).
-  3. `lint-constant-access` — indexes the workspace with Rubydex and verifies every literal `[]` / `fetch` symbol key on record-typed constants (including one-hop constant aliases), even outside `checked_paths`.
-  4. `sig/projected` freshness — fails with changed, missing, and stale paths if the committed tree differs from `generate`.
+  3. `lint-shadowed-types` — reports relative inline type names silently captured by an enclosing namespace when a top-level constant with the same name exists (e.g. bare `String` inside `module Core` when `Core::String` exists).
+  4. `lint-constant-access` — indexes the workspace with Rubydex and verifies every literal symbol key passed to `[]`, `fetch`, `key?`, `has_key?`, `include?`, `member?`, `values_at`, `slice`, and `except` on record-typed constants (including one-hop constant aliases), even outside `checked_paths`.
+  5. `sig/projected` (and configured `emit_path`) freshness — fails with changed, missing, and stale paths if committed outputs differ from `generate` or `emit`.
+- **`steep-kit emit [--out=PATH] [--check] [--include-private]`:** emits a single distributable classic RBS file
+  (`--out`, `emit_path:`, or `sig/<gemspec>.rbs` by default) from inline RBS sources, enabled projections, and
+  configured mixins, omitting `private` methods by default. When `emit_path:` is set in config, `steep-kit` checks
+  its freshness automatically; use `steep-kit emit --check` to verify it standalone.
 - **`steep-kit fast [--group=NAME] [-j N] [path_or_glob ...]`:** runs `steep check --no-daemon --validate=skip`
   for rapid feedback on Ruby bodies. It rejects bare directories, unmatched patterns and a selection with no Ruby
   bodies. Defaults to `STEEP_JOBS` (or `2`) workers and `steep.fast_group` if configured.
@@ -251,21 +270,39 @@ These behaviors are enabled by default and require no convention config:
 - Place `# @rbs skip` above an alias whose target is dynamic (`delegate`, `define_method`) to skip projection without
   triggering `UnusedInlineAnnotation`.
 
+### Implicit parent namespaces, `extend self`, and `ActiveSupport::Concern` `class_methods do`
+
+- **Implicit parent namespaces (`steep.implicit_namespaces`):** compact Ruby declarations (`class Avo::Actions::Users::Create`)
+  whose parent modules are only created by directories (e.g. Zeitwerk) get empty `module` declarations synthesized in
+  memory—eliminating handwritten `namespaces.rbs` files without masking typos in classic `.rbs` files.
+- **`extend self` (`steep.extend_self`):** resolves `extend self` inside a module to `extend ::Enclosing::Module`
+  without `MixinNonConstantModule` diagnostics, exposing singleton methods to Steep.
+- **`ActiveSupport::Concern` `class_methods do` (`steep.concern_class_methods`):** routes methods defined inside
+  `class_methods do ... end` into a nested `ClassMethods` module instead of misfiling them on the instance side, and
+  automatically infers `extend ::<Concern>::ClassMethods` (including transitive concern dependencies) on non-concern
+  includers of Ruby-declared `ActiveSupport::Concern` modules—no `mixins.class_methods` YAML needed for standard concerns.
+
 ### Literal & record constant inference
 
 Unannotated pure-literal constants are typed in memory for Steep, LSP, and `lint-constant-access`:
 
 ```ruby
 module Billing
-  CURRENCIES = %w[EUR USD].freeze       # ::Array[::String]
-  FEES = { card: 0.014, invoice: 29 }   # { card: ::Float, invoice: ::Integer }
-  LIMITS = (1..30)                      # ::Range[::Integer]
-  FALLBACK = FEES                       # { card: ::Float, invoice: ::Integer }
+  CURRENCIES = %w[EUR USD].freeze                  # ::Array[::String]
+  ALL_CURRENCIES = [*CURRENCIES, 'SEK'].freeze     # ::Array[::String]
+  FEES = { card: 0.014, invoice: 29 }              # { card: ::Float, invoice: ::Integer }
+  CARD_FEE = FEES[:card]                           # ::Float
+  CODE_PATTERN = /\A[A-Z]{3}\z/                    # ::Regexp
+  LIMITS = (1..30)                                 # ::Range[::Integer]
+  FALLBACK = FEES                                  # { card: ::Float, invoice: ::Integer }
 end
 ```
 
+- Supports scalars (including `Regexp`, `Rational`, and `Complex` literals), arrays (including splatted array
+  constants `[*A, *B]`), ranges, hashes (including `{ **BASE, extra: 1 }`), and record helpers (`[]`, `fetch`,
+  `values_at`, `slice`, `except`, `merge`, `keys`, `values`, `invert`).
 - Symbol-keyed hash literals become RBS **records**, so `FEES[:card]` stays non-nil under `implicitly_returns_nil!` and
-  unknown literal keys (`FEES[:cash]`) fail `lint-constant-access` across the entire workspace.
+  unknown literal keys (`FEES[:cash]`, `FEES.values_at(:cash)`) fail `lint-constant-access` across the entire workspace.
 - Sibling constant references and trailing `#:` annotations (with absolute type names inside namespaces) resolve
   lexically to a fixed point; cycles stay `untyped`.
 - An explicit trailing `#:` annotation always wins.
@@ -299,22 +336,38 @@ The examples below are sections of the same YAML file. Add them alongside `signa
 than one `mixins` convention, combine the entries under a single `mixins:` key. The standard projections and
 checks are on by default; `attr_json`, mixin rules and dynamic superclass mappings are opt-in.
 
-### 1. Third-party macro projections (`projections:`)
+### 1. Third-party & framework macro projections (`projections:`)
 
 ```yaml
 projections:
-  data_structs: true   # default: true
-  aliases: true        # default: true
-  attr_json: true      # default: false — opt-in
+  data_structs: true       # default: true
+  aliases: true            # default: true
+  attr_json: true          # default: false — opt-in
+  action_mailer: true      # default: false — opt-in
+  current_attributes: true # default: false — opt-in
+  macros:                  # default: {} — opt-in custom DSL macros
+    localized_fields:
+      per_symbol_arg:
+        - 'def {{name}}: (?locale: ::Symbol) -> ::String'
+    has_based_uuid:
+      members:
+        - 'def based_uuid: () -> ::String'
+        - 'def self.find_by_based_uuid!: (untyped token) -> ::{{class}}'
 ```
 
-When `attr_json: true` is enabled, `attr_json` declarations project typed readers, writers, and boolean predicates:
-
-- `:string` / `:text` -> `::String`, `:integer` / `:big_integer` -> `::Integer`, `:float` -> `::Float`,
-  `:boolean` -> `bool`, `:datetime` -> `::ActiveSupport::TimeWithZone`, `:date` -> `::Date`,
-  `:decimal` -> `::BigDecimal`, `Model.to_type` -> `Model`; anything else -> `untyped`.
-- Readers are nilable unless `default:` is non-nil or `array: true` (which defaults to `[]`).
-- Boolean predicates (`flag?`) are emitted except inside `AttrJson::Model`, which defines none.
+- **`attr_json: true`:** projects typed readers, writers, and boolean predicates, inheriting `array:` / `default:`
+  from enclosing `with_options` blocks, preserving `::Array[untyped]` for untyped array attributes, and keeping readers
+  nilable for `default: nil` and `default: AttrJson::AttributeDefinition::NO_DEFAULT_PROVIDED`.
+  - `:string` / `:text` -> `::String`, `:integer` / `:big_integer` -> `::Integer`, `:float` -> `::Float`,
+    `:boolean` -> `bool`, `:datetime` -> `::ActiveSupport::TimeWithZone`, `:date` -> `::Date`,
+    `:decimal` -> `::BigDecimal`, `Model.to_type` -> `Model`; anything else -> `untyped`.
+  - Boolean predicates (`flag?`) are emitted except inside `AttrJson::Model`, which defines none.
+- **`action_mailer: true`:** projects `def self.<action>: (...) -> ::ActionMailer::MessageDelivery` from public
+  inline-typed instance methods on `ActionMailer::Base` / `ApplicationMailer` subclasses.
+- **`current_attributes: true`:** projects singleton and instance readers/writers for `attribute :name` declarations
+  on `ActiveSupport::CurrentAttributes` subclasses (honoring trailing `#: Type` comments and literal `default:` values).
+- **`macros:`:** projects fixed `members:` and/or `per_symbol_arg:` RBS templates (`{{name}}`, `{{class}}`) for custom
+  DSL calls without overwriting explicit `def`s.
 
 ### 2. Mixin runtime contracts (`mixins:`)
 
@@ -383,14 +436,16 @@ superclasses:
 Maps a superclass expression written as a method call (`class Entry < Engine.record_base`) to the constant class it
 returns, avoiding `NonConstantSuperClassName` diagnostics while keeping the class body typed.
 
-### 4. Gate & Steep settings (`checks:`, `steep:`, `projected_root:`)
+### 4. Gate & Steep settings (`checks:`, `steep:`, `projected_root:`, `emit_path:`)
 
 ```yaml
 projected_root: sig/projected  # default: sig/projected
+emit_path: sig/my-gem.rbs      # default: nil (used by `steep-kit emit`)
 
 checks:
   rbs_collection: true         # default: true
   lint_inline: true            # default: true
+  lint_shadowed_types: true    # default: true
   lint_constant_access: true   # default: true
   projected_freshness: true    # default: true
 
@@ -398,6 +453,9 @@ steep:
   literal_constants: true      # default: true
   value_classes: true          # default: true
   alias_skip: true             # default: true
+  extend_self: true            # default: true
+  concern_class_methods: true  # default: true
+  implicit_namespaces: true    # default: true
   signature_only_donors: true  # default: true
   index_signatures: true       # default: true
   compact_completed_typing: true # default: true
@@ -406,8 +464,14 @@ steep:
 
 ### 5. Optional `rbs_rails` integration (`rbs_rails:`)
 
-`steep-kit rbs-rails [Model ...]` regenerates `sig/rbs_rails` deterministically from your committed schema
-(`db/schema.rb` or `db/structure.sql`) using a purged scratch database rather than a drifted development database.
+`steep-kit rbs-rails [Model ...]` runs `bin/rails rbs_rails:regen` from the Rails application root (or the configured
+`rbs_rails.command` for non-Rails ActiveRecord apps such as Hanami). On Rails it loads the primary schema dump
+(`db/schema.rb` or `db/structure.sql`) into a scratch database rather than inspecting the development database.
+
+Pass fully qualified model names to limit generation. Targeted runs skip rewriting `path_helpers.rbs` and
+automatically remove stale generated files left behind when a targeted model moved to a new path; full runs
+remove all obsolete generated signatures. The generator reads `.rbs_rails.rb` or `config/rbs_rails.rb` for
+`rbs_rails` settings such as the output directory and ignored models.
 
 **Check the database target first.** The bundled Rails task purges the database named after the primary
 database plus `scratch_suffix` (default `_rbs_scratch`), using the primary connection settings. Reserve
@@ -424,14 +488,19 @@ rescue LoadError
 end
 ```
 
-Configure optional post-processing in `.steep-kit.yml` / `config/steep_kit.yml`:
+Configure optional post-processing and non-Rails commands in `.steep-kit.yml` / `config/steep_kit.yml`:
 
 ```yaml
 rbs_rails:
   postgres_arrays: true        # default: true — wrap PG array columns in ::Array[T]
   custom_type_rbs_type: true   # default: true — honor #rbs_type on custom ActiveRecord::Type subclasses
   pure_nilable_readers: true   # default: true — annotate nilable attribute/association readers with %a{pure}
+  concern_scopes: true         # default: true — emit concern-defined scopes recorded by RbsRailsScopes
+  sti_relation_methods: true   # default: true — include parent GeneratedRelationMethods on STI subclasses
+  dedupe_methods: true         # default: true — remove duplicate method definitions in the same class/module frame
+  path_helpers: true           # default: true — emit path_helpers.rbs on full runs (always skipped on targeted runs)
   scratch_suffix: _rbs_scratch # default: _rbs_scratch
+  command: nil                 # default: nil — custom shell command for non-Rails apps (e.g. `bundle exec rake rbs_rails:models`)
 ```
 
 - **Custom `#rbs_type` protocol:** if a custom `ActiveRecord::Type::Value` defines `def rbs_type = '::MyApp::PlainTime'`,

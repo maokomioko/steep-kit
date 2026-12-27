@@ -40,5 +40,16 @@ RSpec.describe SteepKit::Runtime do
     it 'raises a clear error when target is missing' do
       expect { described_class.install(root:, target: '', stderr:) }.to raise_error(SteepKit::Error, /RBS_TEST_TARGET/)
     end
+
+    it 'retains frames from packs, slices, and adapters inside the repo root' do
+      session = described_class::Session.new(root:, target: 'RuntimeDemo')
+      frames = [
+        "#{root}/packs/billing/operations/charge.rb:12:in `call'",
+        "#{root}/slices/invoicing/services/export.rb:4:in `run'",
+        '/gems/rbs-4.2.0/lib/rbs/test.rb:1:in `check`'
+      ]
+
+      expect(session.send(:filtered_frames, frames)).to eq(frames.first(2))
+    end
   end
 end

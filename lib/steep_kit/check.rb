@@ -1,5 +1,7 @@
+require_relative 'emit'
 require_relative 'lint_constant_access'
 require_relative 'lint_inline'
+require_relative 'lint_shadowed_types'
 require_relative 'output_plan'
 require_relative 'project'
 require_relative 'project_types'
@@ -21,26 +23,47 @@ module SteepKit
       RbsCollection.new(root: @config.root, stdout: @stdout).run if checks.rbs_collection
       return 0 unless source_checks_enabled?
 
-      analyses = SourceFiles.new(root: @config.root).analyses(@config.signature_paths)
+      run_source_checks(load_analyses)
+    end
+
+    private
+
+    def run_source_checks(analyses)
       return 1 if checks.lint_inline && !lint_passes?(analyses)
+      return 1 if checks.lint_shadowed_types && !shadowed_types_pass?(analyses)
       return 1 if checks.lint_constant_access && !constant_access_passes?(analyses)
       return 1 if checks.projected_freshness && !projected_fresh?(analyses)
+      return 1 if checks.projected_freshness && @config.emit_path && !emitted_fresh?(analyses)
 
       0
     end
 
-    private
+    def load_analyses
+      SourceFiles.new(root: @config.root, exclude: @config.exclude_patterns).analyses(@config.signature_paths)
+    end
 
     def checks
       @config.checks
     end
 
     def source_checks_enabled?
-      checks.lint_inline || checks.lint_constant_access || checks.projected_freshness
+      checks.lint_inline || checks.lint_shadowed_types || checks.lint_constant_access || checks.projected_freshness
+    end
+
+    def signature_kinds
+      @signature_kinds ||= SignatureKinds.new(
+        root: @config.root,
+        projected_root: @config.projected_root,
+        exclude: [@config.emit_path].compact
+      ).call
     end
 
     def lint_passes?(analyses)
       LintInline.new(stdout: @stdout, stderr: @stderr).run(analyses).zero?
+    end
+
+    def shadowed_types_pass?(analyses)
+      LintShadowedTypes.new(signature_kinds:, stdout: @stdout, stderr: @stderr).run(analyses).zero?
     end
 
     def constant_access_passes?(analyses)
@@ -48,8 +71,7 @@ module SteepKit
     end
 
     def projected_fresh?(analyses)
-      kinds = SignatureKinds.new(root: @config.root, projected_root: @config.projected_root).call
-      project = Project.new(analyses, signature_kinds: kinds)
+      project = Project.new(analyses, signature_kinds:)
       ProjectTypes.new(config: @config).call(check: true, project:)
       @stdout.puts("#{@config.projected_root}: up to date")
       true
@@ -57,6 +79,10 @@ module SteepKit
       @stderr.puts(e.message)
       @stderr.puts('  run `steep-kit generate` and commit the changes')
       false
+    end
+
+    def emitted_fresh?(analyses)
+      Emit.new(config: @config, stdout: @stdout, stderr: @stderr).fresh?(analyses:, signature_kinds:)
     end
   end
 end

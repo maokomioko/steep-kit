@@ -16,7 +16,11 @@ module SteepKit
       Prism::InterpolatedStringNode => '::String',
       Prism::IntegerNode => '::Integer',
       Prism::FloatNode => '::Float',
+      Prism::RationalNode => '::Rational',
+      Prism::ImaginaryNode => '::Complex',
       Prism::SymbolNode => '::Symbol',
+      Prism::RegularExpressionNode => '::Regexp',
+      Prism::InterpolatedRegularExpressionNode => '::Regexp',
       Prism::TrueNode => 'bool',
       Prism::FalseNode => 'bool',
       Prism::NilNode => 'nil'
@@ -62,11 +66,7 @@ module SteepKit
     private
 
     def infer(node)
-      scalar_type(node) || composite_type(node)
-    end
-
-    def scalar_type(node)
-      SCALARS[node.class]
+      SCALARS[node.class] || composite_type(node)
     end
 
     def composite_type(node)
@@ -76,8 +76,104 @@ module SteepKit
       when Prism::RangeNode then range_type(node)
       when Prism::ParenthesesNode then parenthesized(node)
       when Prism::ConstantReadNode, Prism::ConstantPathNode then constant_reference(node)
-      when Prism::CallNode then infer(node.receiver) if node.name == :freeze && node.receiver
+      when Prism::CallNode then call_type(node)
       end
+    end
+
+    def call_type(node)
+      return unless node.receiver
+
+      case node.name
+      when :freeze then infer(node.receiver) if node.arguments.nil?
+      when :[], :fetch then record_lookup_type(node)
+      when :values_at, :slice, :except then record_keys_call_type(node)
+      when :merge then record_merge_type(node)
+      when :keys then '::Array[::Symbol]' if node.arguments.nil? && record_type_for(node.receiver)
+      when :values then record_values_type(node) if node.arguments.nil?
+      when :invert then invert_type(node) if node.arguments.nil?
+      end
+    end
+
+    def record_lookup_type(node)
+      record = record_type_for(node.receiver) or return
+      args = node.arguments&.arguments || []
+      field_type = lookup_record_field(record, node.name, args) or return
+      return field_type.to_s if args.size == 1
+
+      fallback = infer(args[1]) or return
+      format_union([field_type.to_s, fallback])
+    end
+
+    def lookup_record_field(record, method_name, args)
+      max_args = method_name == :fetch ? 2 : 1
+      return unless args.first.is_a?(Prism::SymbolNode) && args.size <= max_args
+
+      field_type, required = record.all_fields[args.first.unescaped.to_sym]
+      field_type if field_type && (required || method_name == :fetch)
+    end
+
+    def record_keys_call_type(node)
+      record = record_type_for(node.receiver) or return
+      args = node.arguments&.arguments || []
+      return if args.empty? || !args.all?(Prism::SymbolNode)
+
+      keys = args.map { |arg| arg.unescaped.to_sym }
+      return record_values_at(record, keys) if node.name == :values_at
+
+      format_record(node.name == :slice ? record.fields.slice(*keys) : record.fields.except(*keys))
+    end
+
+    def record_values_at(record, keys)
+      types = keys.map { |key| record.fields[key]&.to_s }
+      element = format_union(types) unless types.any?(nil)
+      "::Array[#{element}]" if element
+    end
+
+    def record_merge_type(node)
+      record = record_type_for(node.receiver) or return
+      args = node.arguments&.arguments || []
+      return if args.empty?
+
+      extras = args.map { |arg| extract_record_fields(arg) }
+      format_record(extras.reduce(record.fields, :merge)) unless extras.any?(nil)
+    end
+
+    def extract_record_fields(node)
+      return record_fields(node) if node.is_a?(Prism::HashNode) || node.is_a?(Prism::KeywordHashNode)
+
+      record_type_for(node)&.fields
+    end
+
+    def record_values_type(node)
+      record = record_type_for(node.receiver) or return
+      element = record_values_union(record)
+      "::Array[#{element}]" if element
+    end
+
+    def invert_type(node)
+      case (parsed = parsed_receiver_type(node.receiver))
+      when RBS::Types::Record
+        value = record_values_union(parsed)
+        "::Hash[#{value}, ::Symbol]" if value
+      when RBS::Types::ClassInstance
+        "::Hash[#{parsed.args[1]}, #{parsed.args[0]}]" if parsed.name.to_s == '::Hash' && parsed.args.size == 2
+      end
+    end
+
+    def record_values_union(record)
+      format_union(record.all_fields.values.map { |type, _| type.to_s })
+    end
+
+    def record_type_for(node)
+      parsed = parsed_receiver_type(node)
+      parsed if parsed.is_a?(RBS::Types::Record)
+    end
+
+    def parsed_receiver_type(node)
+      raw = infer(node) or return
+      RBS::Parser.parse_type(raw, require_eof: true)
+    rescue RBS::ParsingError
+      nil
     end
 
     # The leading `::` lands in `absolute?` instead of the names.
@@ -94,21 +190,53 @@ module SteepKit
     end
 
     def array_type(node)
-      element = union(node.elements)
+      return if node.elements.empty?
+
+      types = node.elements.flat_map { |element| array_element_types(element) }
+      element = format_union(types) unless types.any?(nil)
       "::Array[#{element}]" if element
     end
 
-    def hash_type(node)
-      return if node.elements.empty? || !node.elements.all?(Prism::AssocNode)
+    def array_element_types(node)
+      return [infer(node)] unless node.is_a?(Prism::SplatNode)
 
-      record_type(node) || generic_hash_type(node)
+      parsed = node.expression && parsed_receiver_type(node.expression)
+      return [nil] unless parsed.is_a?(RBS::Types::ClassInstance) && parsed.name.to_s == '::Array' && parsed.args.size == 1
+
+      unpack_union_types(parsed.args.first)
     end
 
-    def record_type(node)
-      return unless node.elements.all? { |assoc| record_key?(assoc.key) }
+    def unpack_union_types(type)
+      case type
+      when RBS::Types::Union then type.types.map(&:to_s)
+      when RBS::Types::Optional then [type.type.to_s, 'nil']
+      else [type.to_s]
+      end
+    end
 
-      # Duplicate keys collapse last-wins, matching Ruby hash semantics.
-      fields = node.elements.to_h { |assoc| [assoc.key.unescaped, infer(assoc.value) || 'untyped'] }
+    def hash_type(node)
+      return if node.elements.empty?
+
+      format_record(record_fields(node)) || (generic_hash_type(node) if node.elements.all?(Prism::AssocNode))
+    end
+
+    def record_fields(node)
+      parts = node.elements.map { |element| record_element_fields(element) }
+      parts.reduce({}, :merge) unless parts.any?(nil)
+    end
+
+    def record_element_fields(element)
+      case element
+      when Prism::AssocNode
+        { element.key.unescaped.to_sym => infer(element.value) || 'untyped' } if record_key?(element.key)
+      when Prism::AssocSplatNode
+        element.value && record_type_for(element.value)&.fields
+      end
+    end
+
+    def format_record(fields)
+      return if fields.nil? || fields.empty? || !fields.keys.all? { |key| key.is_a?(Symbol) && key.to_s.match?(RECORD_KEY) }
+
       "{ #{fields.map { |key, value| "#{key}: #{value}" }.join(', ')} }"
     end
 
@@ -131,13 +259,16 @@ module SteepKit
       return if nodes.empty?
 
       types = nodes.map { |node| infer(node) }
-      return if types.any?(nil)
+      format_union(types) unless types.any?(nil)
+    end
 
-      types = types.uniq
-      return optional(types) if types.include?('nil')
-      return if types.size > MAX_UNION
+    def format_union(types)
+      unique = types.uniq
+      return if unique.empty?
+      return optional(unique) if unique.include?('nil')
+      return if unique.size > MAX_UNION
 
-      types.join(' | ')
+      unique.join(' | ')
     end
 
     # Via RBS, so a proc/union operand is parenthesized: `(^() -> String)?`.

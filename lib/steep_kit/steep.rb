@@ -4,10 +4,13 @@
 Encoding.default_external = Encoding::UTF_8
 
 require_relative 'alias_skip'
+require_relative 'concern_class_methods'
 require_relative 'config'
 require_relative 'constant_literal_inference'
 require_relative 'dynamic_superclasses'
+require_relative 'extend_self'
 require_relative 'mixin_inference'
+require_relative 'implicit_namespaces'
 require_relative 'signature_index'
 require_relative 'signature_only'
 require_relative 'source_cache'

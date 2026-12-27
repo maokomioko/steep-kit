@@ -27,7 +27,9 @@ RSpec.describe SteepKit::Check do
     end
 
     context 'when check stages are disabled in config' do
-      let(:disabled_config) { "signature_paths: [app]\nchecks:\n  lint_constant_access: false\n  projected_freshness: false\n" }
+      let(:disabled_config) do
+        "signature_paths: [app]\nchecks:\n  lint_shadowed_types: false\n  lint_constant_access: false\n  projected_freshness: false\n"
+      end
       let(:disabled_files) do
         {
           'app/actions/create.rb' => "class Create\n  S = { a: 1 }.freeze\n  def call = S[:missing]\nend\n",
@@ -40,9 +42,22 @@ RSpec.describe SteepKit::Check do
 
         expect(status).to eq(0)
         expect(stdout).to include('all inline annotations are within the native grammar')
-        expect(stdout).not_to include('record-constant', 'sig/projected')
+        expect(stdout).not_to include('shadowed', 'record-constant', 'sig/projected')
         expect(stderr).to be_empty
       end
+    end
+
+    it 'fails on shadowed inline type names before record-constant checks' do
+      status, stdout, stderr = run_check(
+        {
+          'app/core/string.rb' => "module Core\n  module String\n  end\nend\n",
+          'app/core/create.rb' => "module Core\n  class Create\n    # @rbs (String text) -> void\n    def call(text) = nil\n  end\nend\n"
+        }
+      )
+
+      expect(status).to eq(1)
+      expect(stderr).to include('lint-shadowed-types: 1 shadowed type name(s):', '`String` resolves to Core::String')
+      expect(stdout).not_to include('record-constant')
     end
 
     it 'fails on unknown record-constant keys before the freshness check' do
@@ -76,6 +91,15 @@ RSpec.describe SteepKit::Check do
       expect(status).to eq(1)
       expect(stderr).to include('lint-inline: 1 diagnostic(s):')
       expect(stdout).not_to include('sig/projected')
+    end
+
+    it 'checks emit_path freshness automatically when configured' do
+      config = "signature_paths: [app]\nemit_path: sig/app.rbs\n"
+      files = { 'app/demo.rb' => "class Demo\n  # @rbs () -> ::String\n  def name = 'ok'\nend\n" }
+      status, _, stderr = run_check(files, config:)
+
+      expect(status).to eq(1)
+      expect(stderr).to include('emit: sig/app.rbs is stale')
     end
   end
 end

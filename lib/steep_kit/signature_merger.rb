@@ -101,6 +101,10 @@ module SteepKit
       when RBS::AST::Members::Alias then [:def, member.kind, member.new_name]
       when RBS::AST::Members::AttrReader, RBS::AST::Members::AttrWriter, RBS::AST::Members::AttrAccessor
         [:attr, member.class.name, member.kind, member.name]
+      when RBS::AST::Declarations::Constant then [:const, member.name]
+      when RBS::AST::Members::Include, RBS::AST::Members::Extend, RBS::AST::Members::Prepend
+        [:mixin, member.class.name, member.name.to_s]
+      when RBS::AST::Members::InstanceVariable then [:ivar, member.name]
       else member
       end
     end

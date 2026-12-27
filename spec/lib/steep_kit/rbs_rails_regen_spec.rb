@@ -51,5 +51,12 @@ RSpec.describe SteepKit::RbsRailsRegen do
       root.join('bin/rails').delete
       expect { regen }.to raise_error(SteepKit::Error, %r{bin/rails not found})
     end
+
+    it 'runs a configured rbs_rails.command without requiring bin/rails' do
+      root.join('bin/rails').delete
+      root.join('.steep-kit.yml').write("signature_paths: [app]\nrbs_rails:\n  command: 'bundle exec rake rbs_rails:models'\n")
+
+      expect(regen(models: ['Order']).ran).to eq([[{ 'RBS_RAILS_ONLY' => 'Order' }, %w[bundle exec rake rbs_rails:models], root.to_s]])
+    end
   end
 end

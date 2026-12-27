@@ -1,6 +1,7 @@
 require 'pathname'
 require_relative 'check'
 require_relative 'config'
+require_relative 'emit'
 require_relative 'error'
 require_relative 'fast'
 require_relative 'generate'
@@ -22,6 +23,7 @@ module SteepKit
       case (@command = argv.shift)
       when nil then check
       when 'generate' then generate(argv)
+      when 'emit' then emit(argv)
       when 'watch' then watch(argv)
       when 'fast' then fast(argv)
       when 'rbs-rails' then rbs_rails(argv)
@@ -46,6 +48,12 @@ module SteepKit
       config = Config.load(root: @root)
       @stdout.puts("#{PROGRAM} generate: #{config.projected_root} #{Generate.new(config:).call}")
       0
+    end
+
+    def emit(argv)
+      return usage("#{PROGRAM} emit [--out=PATH] [--check] [--include-private] — emit classic RBS from inline sources") if help?(argv)
+
+      Emit.new(config: Config.load(root: @root), stdout: @stdout, stderr: @stderr).run(argv)
     end
 
     def watch(argv)
@@ -96,8 +104,8 @@ module SteepKit
     end
 
     def help
-      @stdout.puts("Usage: #{PROGRAM} [generate | watch | fast [options] [paths...] | rbs-rails [Model ...]]")
-      @stdout.puts('  no command: run enabled gate checks (RBS collection, inline lint, record keys, projected freshness)')
+      @stdout.puts("Usage: #{PROGRAM} [generate | emit [options] | watch | fast [options] [paths...] | rbs-rails [Model ...]]")
+      @stdout.puts('  no command: run enabled gate checks (RBS collection, inline lint, shadowed types, record keys, projected freshness)')
       0
     end
 

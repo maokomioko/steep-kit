@@ -24,7 +24,7 @@ module SteepKit
     private
 
     def reload
-      paths = SourceFiles.new(root: @config.root).expand(@config.signature_paths)
+      paths = SourceFiles.new(root: @config.root, exclude: @config.exclude_patterns).expand(@config.expand_signature_paths)
       @cache = paths.to_h { |path| [path, cached_analysis(path)] }
 
       nil
@@ -36,7 +36,7 @@ module SteepKit
         return
       end
 
-      SourceFiles.new(root: @config.root).expand([path])
+      SourceFiles.new(root: @config.root, exclude: @config.exclude_patterns).expand([path])
       analysis = cached_analysis(path)
       analysis.inline
 

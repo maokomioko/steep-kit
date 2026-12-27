@@ -61,5 +61,18 @@ RSpec.describe SteepKit::RbsCollection do
       root.join('rbs_collection.lock.yaml').delete
       expect { run }.to raise_error(SteepKit::Error, /lockfile is missing/)
     end
+
+    it 'clears GIT_* hook environment variables while running and restores them afterward' do
+      write_local_gem('foo', '1.0')
+      write_collection(lockfile: local_lockfile('foo' => '1.0'))
+      observed = :unset
+      allow_any_instance_of(RBS::Collection::Installer).to receive(:install_from_lockfile).and_wrap_original do |orig| # rubocop:disable RSpec/AnyInstance
+        observed = ENV.fetch('GIT_DIR', nil)
+        orig.call
+      end
+      ENV['GIT_DIR'] = '/tmp/hook.git'
+      run
+      expect([observed, ENV.delete('GIT_DIR')]).to eq([nil, '/tmp/hook.git'])
+    end
   end
 end

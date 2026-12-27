@@ -1,3 +1,4 @@
+require_relative 'path_patterns'
 require_relative 'project'
 require_relative 'project_types'
 require_relative 'signature_kinds'
@@ -10,7 +11,7 @@ module SteepKit
     def initialize(config:)
       @config = config
       @sources = SourceSet.new(config:)
-      @signature_kinds = SignatureKinds.new(root: config.root, projected_root: config.projected_root)
+      @signature_kinds = SignatureKinds.new(root: config.root, projected_root: config.projected_root, exclude: [config.emit_path].compact)
       @project_types = ProjectTypes.new(config:)
     end
 
@@ -43,13 +44,14 @@ module SteepKit
       return false unless path.end_with?('.rbs')
       return false unless Paths.within?(path, 'sig')
 
-      !Paths.within?(path, @config.projected_root)
+      !Paths.within?(path, @config.projected_root) && !(@config.emit_path && Paths.within?(path, @config.emit_path))
     end
 
     def source_event?(path)
       return false unless path.end_with?('.rb')
+      return false if PathPatterns.excluded?(path, @config.exclude_patterns)
 
-      @config.signature_paths.any? { |directory| Paths.within?(path, directory) }
+      @config.signature_patterns.any? { |pattern| PathPatterns.matches?(path, pattern) }
     end
   end
 end

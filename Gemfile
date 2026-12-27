@@ -10,5 +10,3 @@ group :development, :test do
   gem 'rubocop-rspec', require: false
   gem 'steep', '~> 2.1.0', require: false
 end
-
-gem 'prism', '~> 1.9'

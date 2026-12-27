@@ -65,6 +65,41 @@ RSpec.describe SteepKit::RbsRailsPostprocess do
       RBS
     end
 
+    let(:sti_rbs) do
+      <<~RBS
+        class ::GuestConversation < ::Conversation
+          def self.not_pending: () -> ::GuestConversation::ActiveRecord_Relation
+          def self.not_pending: () -> ::GuestConversation::ActiveRecord_Relation
+          module ::GuestConversation::GeneratedRelationMethods
+            def not_pending: () -> ::GuestConversation::ActiveRecord_Relation
+            def not_pending: () -> ::GuestConversation::ActiveRecord_Relation
+          end
+        end
+      RBS
+    end
+
+    let(:sti_child_model) do
+      parent = build_model('Conversation')
+      parent.define_singleton_method(:abstract_class?) { false }
+      build_model('GuestConversation').tap { |child| child.define_singleton_method(:superclass) { parent } }
+    end
+
+    let(:multiline_rbs) do
+      <<~RBS
+        class ::Item < ::ApplicationRecord
+          module ::Item::GeneratedAttributeMethods
+            def active: () -> bool
+          end
+          def self.dup_fn: () -> ::Integer
+                         | (::String) -> ::Integer
+          def self.dup_fn: () -> ::Integer
+                         | (::String) -> ::Integer
+          module ::Item::GeneratedRelationMethods
+          end
+        end
+      RBS
+    end
+
     it 'marks nilable readers with a writer sibling pure, skipping derived readers, and can be disabled' do
       result, rerun = run_pass(reader_rbs)
       expect(result.annotated).to eq(2)
@@ -99,6 +134,28 @@ RSpec.describe SteepKit::RbsRailsPostprocess do
 
       expect { run_pass("class ::Odd\n  def at: whatever\nend\n", model: build_model('Odd', { 'at' => plain_time_type })) }
         .to raise_error(SteepKit::Error, /Odd accessor .* is not a method type/)
+    end
+
+    it 'emits missing concern scopes, inherits STI relation methods, and deduplicates repeated defs' do
+      scopes = [SteepKit::RbsRailsScopes::ScopeDef.new(name: :live, parameters: [%i[opt at]])]
+      result, rerun = run_pass(sti_rbs, model: sti_child_model, scopes:)
+
+      expect(result.rbs).to include(
+        'def self.live: (?untyped at) -> ::GuestConversation::ActiveRecord_Relation',
+        'def live: (?untyped at) -> ::GuestConversation::ActiveRecord_Relation',
+        'include ::Conversation::GeneratedRelationMethods'
+      )
+      expect(result.rbs.scan('def self.not_pending:').size).to eq(1)
+      expect(rerun.rbs).to eq(result.rbs)
+    end
+
+    it 'scopes relation checks to GeneratedRelationMethods and drops duplicate multi-line overloads' do
+      scopes = [SteepKit::RbsRailsScopes::ScopeDef.new(name: :active, parameters: [])]
+      result, = run_pass(multiline_rbs, model: build_model('Item'), scopes:)
+
+      expect(result.rbs).to include("module ::Item::GeneratedRelationMethods\n    def active: () -> ::Item::ActiveRecord_Relation")
+      expect(result.rbs.scan('def self.dup_fn:').size).to eq(1)
+      expect(result.rbs.scan('| (::String) -> ::Integer').size).to eq(1)
     end
   end
 end

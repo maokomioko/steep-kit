@@ -44,6 +44,17 @@ RSpec.describe SteepKit::Passes do
         end
       RUBY
     end
+    let(:with_options_source) do
+      <<~RUBY
+        class Role
+          with_options container_attribute: :permissions, array: true do
+            attr_json :ticket, :string, default: ['read']
+            attr_json :links, :json, default: -> { [] }
+            attr_json :opt, :string, default: AttrJson::AttributeDefinition::NO_DEFAULT_PROVIDED
+          end
+        end
+      RUBY
+    end
 
     it 'projects nilable reader and writer for a plain typed attribute' do
       contributions = run_pass(described_class.new, string_attribute_source)
@@ -76,10 +87,22 @@ RSpec.describe SteepKit::Passes do
       )
     end
 
-    it 'keeps an array reader nilable when its default is nil' do
-      contributions = run_pass(described_class.new, array_attribute_source.sub('array: true', 'array: true, default: nil'))
+    it 'keeps an array reader nilable when its default is nil or NO_DEFAULT_PROVIDED' do
+      nil_default = run_pass(described_class.new, array_attribute_source.sub('array: true', 'array: true, default: nil'))
+      no_default = run_pass(described_class.new, array_attribute_source.sub('array: true', 'array: true, default: AttrJson::AttributeDefinition::NO_DEFAULT_PROVIDED'))
 
-      expect(rendered(contributions.first)).to include('def tags: () -> ::Array[::String]?')
+      expect(rendered(nil_default.first)).to include('def tags: () -> ::Array[::String]?')
+      expect(rendered(no_default.first)).to include('def tags: () -> ::Array[::String]?')
+    end
+
+    it 'inherits array and default options from enclosing with_options blocks and preserves Array[untyped]' do
+      rbs = rendered(run_pass(described_class.new, with_options_source).first)
+
+      expect(rbs).to include(
+        "def ticket: () -> ::Array[::String]\n",
+        "def links: () -> ::Array[untyped]\n",
+        "def opt: () -> ::Array[::String]?\n"
+      )
     end
 
     it 'projects no predicate for booleans of an AttrJson::Model, which defines none' do
@@ -349,6 +372,94 @@ RSpec.describe SteepKit::Passes do
 
       expect(rbs).to include('attr_reader amount: untyped', 'def self.new: (*untyped) -> instance')
       expect(rbs).not_to include('def initialize')
+    end
+  end
+
+  describe SteepKit::Passes::ActionMailer do
+    let(:mailer_source) do
+      <<~RUBY
+        class Clients::WelcomeMailer < ApplicationMailer
+          # @rbs (user: ::User, locale: ::Symbol) -> untyped
+          def welcome(user:, locale:)
+          end
+
+          def ping = nil
+          def hidden_by_sym = nil
+          private :hidden_by_sym
+
+          # @rbs () -> bool
+          def self.enabled? = true
+
+          private def inline_secret = nil
+
+          private
+
+          def helper = nil
+        end
+      RUBY
+    end
+
+    it 'projects class-level MessageDelivery dispatchers for public instance mailer methods' do
+      rbs = rendered(run_pass(described_class.new, mailer_source, 'app/application_mailer.rb' => "class ApplicationMailer < ActionMailer::Base\nend\n").first)
+
+      expect(rbs).to include(
+        'def self.welcome: (user: ::User, locale: ::Symbol) -> ::ActionMailer::MessageDelivery',
+        'def self.ping: (?) -> ::ActionMailer::MessageDelivery'
+      )
+      expect(rbs).not_to include('def self.helper', 'def self.enabled?', 'def self.hidden_by_sym', 'def self.inline_secret')
+    end
+  end
+
+  describe SteepKit::Passes::CurrentAttributes do
+    let(:current_source) do
+      <<~RUBY
+        module Core
+          class Impersonation < ActiveSupport::CurrentAttributes
+            attribute :true_user #: ::User?
+            attribute :retries, default: 0
+          end
+        end
+      RUBY
+    end
+
+    it 'projects singleton and instance accessors for ActiveSupport::CurrentAttributes subclasses' do
+      rbs = rendered(run_pass(described_class.new, current_source).first)
+
+      expect(rbs).to include(
+        'def self.true_user: () -> ::User?', 'def self.true_user=: (::User? value) -> ::User?',
+        'def true_user: () -> ::User?', 'def self.retries: () -> ::Integer'
+      )
+    end
+  end
+
+  describe SteepKit::Passes::Macros do
+    let(:rules) do
+      SteepKit::Settings::MacroRule.parse_all(
+        localized_fields: { per_symbol_arg: ['def {{name}}: (?locale: ::Symbol) -> ::String'] },
+        has_based_uuid: { members: ['def based_uuid: () -> ::String', 'def self.find_by_based_uuid!: (untyped token) -> ::{{class}}'] }
+      )
+    end
+    let(:macro_source) do
+      <<~RUBY
+        class Owner::Update
+          has_based_uuid
+          localized_fields :title, :content
+
+          # @rbs () -> ::String
+          def title = 'custom'
+        end
+      RUBY
+    end
+
+    it 'projects configured per-symbol-arg and fixed members without overwriting explicit defs' do
+      rbs = rendered(run_pass(described_class.new(rules), macro_source).first)
+
+      expect(rbs).to include(
+        'def based_uuid: () -> ::String',
+        'def self.find_by_based_uuid!: (untyped token) -> ::Owner::Update',
+        'def content: (?locale: ::Symbol) -> ::String'
+      )
+      expect(rbs).not_to include('def title:')
     end
   end
 end

@@ -133,6 +133,30 @@ RSpec.describe SteepKit::RbsRailsScratch do
       expect(signature('handwritten.rbs')).to exist
     end
 
+    it 'skips path_helpers on targeted runs and removes moved signatures without touching stubs' do
+      moved = "#{header}class ::Customer < ::ApplicationRecord\n  module ::Customer::GeneratedAttributeMethods\n  end\nend\n"
+      other = "#{header}class ::Order < ::ApplicationRecord\nend\nclass ::Customer < ::ApplicationRecord\nend\n"
+      signature('old/customer.rbs').tap { |file| file.dirname.mkpath }.write(moved)
+      signature('app/models/order.rbs').tap { |file| file.dirname.mkpath }.write(other)
+
+      regen(only: ['Customer'])
+
+      expect(signature('path_helpers.rbs')).not_to exist
+      expect(signature('old/customer.rbs')).not_to exist
+      expect(signature('app/models/order.rbs')).to exist
+    end
+
+    it 'supports non-Rails ActiveRecord apps via load_schema: false and path_helpers: false' do
+      runtime = described_class::Runtime.new(base:, schema_format: :ruby)
+      settings = SteepKit::Settings::RbsRails.parse(path_helpers: false)
+
+      described_class.new(root:, stdout:, runtime:, generator:, settings:, load_schema: false).call
+
+      expect(database_tasks.calls).to be_empty
+      expect(signature('path_helpers.rbs')).not_to exist
+      expect(generated_files).to contain_exactly('order.rbs', 'customer.rbs')
+    end
+
     it 'refuses unknown, ignored, abstract, tableless, or unreadable models before writing' do
       expect { regen(only: ['Missing']) }.to raise_error(SteepKit::Error, /no model to generate named Missing/)
       expect { regen(only: ['Ignored']) }.to raise_error(SteepKit::Error, /named Ignored/)

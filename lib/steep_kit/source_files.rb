@@ -1,5 +1,6 @@
 require 'pathname'
 require_relative 'error'
+require_relative 'path_patterns'
 require_relative 'paths'
 require_relative 'source_analysis'
 
@@ -7,16 +8,19 @@ module SteepKit
   # Expands configured source paths (files or directories) into sorted,
   # repo-relative Ruby file paths, validating containment in the repo root.
   class SourceFiles
-    def initialize(root:)
+    def initialize(root:, exclude: [])
       @root = Pathname(root).expand_path
       @real_root = @root.realpath
       @real_directories = {}
+      @exclude = exclude
     end
 
     def expand(paths)
       files = paths.flat_map { |path| expand_path(path) }
       prefix = "#{@root}#{File::SEPARATOR}"
-      files.map { |file| file.to_s.delete_prefix(prefix) }.uniq.sort.freeze
+      relative = files.map { |file| file.to_s.delete_prefix(prefix) }.uniq
+      relative.reject! { |path| PathPatterns.excluded?(path, @exclude) } unless @exclude.empty?
+      relative.sort.freeze
     end
 
     def analyses(paths)

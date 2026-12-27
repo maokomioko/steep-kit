@@ -30,6 +30,10 @@ module SteepKit
       instance_defs(members).map(&:name)
     end
 
+    def self.singleton_def_names(members)
+      members.select { |member| member.is_a?(RBS::AST::Ruby::Members::DefMember) && member.singleton? }.map(&:name)
+    end
+
     # Opt-in pass for the `attr_json` gem's runtime accessors.
     class AttrJson
       TYPES = {
@@ -64,25 +68,51 @@ module SteepKit
       def accessors(calls, declared)
         defined = Passes.instance_def_names(declared)
         predicate = !MixinInference.included?(declared, 'AttrJson::Model')
-        calls.flat_map { |call| accessor_members(call, predicate:) }.reject { |member| defined.include?(member.name) }
+        calls.flat_map { |call, inherited| accessor_members(call, inherited:, predicate:) }.reject { |member| defined.include?(member.name) }
       end
 
       def attr_json_calls(analysis, namespace)
-        calls = [] #: Array[Prism::CallNode]
-        analysis.body_statements(namespace.node).each do |statement|
-          SourceAnalysis.each_node(statement, prune: NESTED_SCOPES) do |node|
-            calls << node if node.is_a?(Prism::CallNode) && node.name == :attr_json && node.receiver.nil?
-          end
-        end
+        calls = []
+        analysis.body_statements(namespace.node).each { |statement| collect_attr_json_calls(statement, {}, nil, calls) }
         calls
       end
 
-      def accessor_members(call, predicate:)
+      def collect_attr_json_calls(node, inherited, block_param, calls)
+        return if NESTED_SCOPES.any? { |klass| node.is_a?(klass) }
+
+        if with_options_call?(node)
+          merged = inherited.merge(keyword_options(node.arguments&.arguments || []))
+          param = first_block_param(node.block)
+          collect_attr_json_calls(node.block.body, merged, param, calls) if node.block.body
+          return
+        end
+
+        calls << [node, inherited] if attr_json_call?(node, block_param)
+        node.compact_child_nodes.each { |child| collect_attr_json_calls(child, inherited, block_param, calls) }
+      end
+
+      def with_options_call?(node)
+        node.is_a?(Prism::CallNode) && node.receiver.nil? && node.name == :with_options && node.block.is_a?(Prism::BlockNode)
+      end
+
+      def attr_json_call?(node, block_param)
+        return false unless node.is_a?(Prism::CallNode) && node.name == :attr_json
+
+        node.receiver.nil? || (block_param && node.receiver.is_a?(Prism::LocalVariableReadNode) && node.receiver.name == block_param)
+      end
+
+      def first_block_param(block)
+        params = block.parameters
+        required = params.is_a?(Prism::BlockParametersNode) && params.parameters&.requireds&.first
+        required.name if required.is_a?(Prism::RequiredParameterNode)
+      end
+
+      def accessor_members(call, inherited:, predicate:)
         arguments = call.arguments&.arguments || []
         name_node, type_node, *rest = arguments
         return [] unless name_node.is_a?(Prism::SymbolNode)
 
-        reader, writer = accessor_types(type_node, keyword_options(rest))
+        reader, writer = accessor_types(type_node, inherited.merge(keyword_options(rest)))
         members = [
           accessor_def(name_node.unescaped, "() -> #{reader}"),
           accessor_def("#{name_node.unescaped}=", "(#{writer} value) -> #{writer}")
@@ -95,14 +125,17 @@ module SteepKit
         type_node.is_a?(Prism::SymbolNode) && type_node.unescaped == 'boolean'
       end
 
-      # attr_json defaults an array to [] and casts nil to [] too.
+      # attr_json defaults an array to [] unless default: nil or NO_DEFAULT_PROVIDED is given.
       def accessor_types(type_node, options)
         type = resolve_type(type_node)
-        type = "::Array[#{type}]" if options[:array] && type != 'untyped'
+        if options[:array]
+          array_type = "::Array[#{type}]"
+          defaulted = options.key?(:default) ? options[:default] : true
+          return [defaulted ? array_type : "#{array_type}?", "#{array_type}?"]
+        end
         return %w[untyped untyped] if type == 'untyped'
 
-        defaulted = options.key?(:default) ? options[:default] : options[:array]
-        [defaulted ? type : "#{type}?", "#{type}?"]
+        [options[:default] ? type : "#{type}?", "#{type}?"]
       end
 
       def accessor_def(name, method_type)
@@ -118,12 +151,18 @@ module SteepKit
             next unless element.is_a?(Prism::AssocNode) && element.key.is_a?(Prism::SymbolNode)
 
             case element.key.unescaped
-            when 'default' then options[:default] = !element.value.is_a?(Prism::NilNode)
+            when 'default' then options[:default] = default_provided?(element.value)
             when 'array' then options[:array] = element.value.is_a?(Prism::TrueNode)
             end
           end
         end
         options
+      end
+
+      def default_provided?(value)
+        return false if value.is_a?(Prism::NilNode)
+
+        LiteralInference.constant_path_names(value)&.last != 'NO_DEFAULT_PROVIDED'
       end
 
       def resolve_type(type_node)
@@ -269,14 +308,25 @@ module SteepKit
       end
     end
 
-    REGISTRY = {
-      attr_json: AttrJson.new,
-      data_structs: DataStructs.new,
-      aliases: Aliases.new
-    }.freeze
-
     def self.enabled(projections = Settings::Projections.default)
-      REGISTRY.filter_map { |key, pass| pass if projections.public_send(key) }
+      passes = registry.filter_map { |key, pass| pass if projections.public_send(key) }
+      passes << Macros.new(projections.macros) if projections.macros.any?
+      passes
     end
+
+    def self.registry
+      @registry ||= {
+        attr_json: AttrJson.new,
+        data_structs: DataStructs.new,
+        aliases: Aliases.new,
+        action_mailer: ActionMailer.new,
+        current_attributes: CurrentAttributes.new
+      }.freeze
+    end
+    private_class_method :registry
   end
 end
+
+require_relative 'passes/action_mailer'
+require_relative 'passes/current_attributes'
+require_relative 'passes/macros'

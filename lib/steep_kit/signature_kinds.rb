@@ -8,9 +8,10 @@ module SteepKit
   # projected output tree. Project#kinds consults them for compact-path parents
   # the Ruby sources leave undeclared (such as a gem's class stubbed by the host).
   class SignatureKinds
-    def initialize(root:, projected_root: Config::DEFAULT_PROJECTED_ROOT)
+    def initialize(root:, projected_root: Config::DEFAULT_PROJECTED_ROOT, exclude: [])
       @root = Pathname(root).expand_path
       @projected_root = projected_root
+      @exclude = Array(exclude)
       @cache = {}
     end
 
@@ -28,8 +29,8 @@ module SteepKit
     private
 
     def paths
-      generated = @root.join(@projected_root)
-      @root.glob('sig/**/*.rbs').sort.reject { |path| Paths.within?(path, generated) }
+      excluded = [@projected_root, *@exclude].map { |relative| @root.join(relative) }
+      @root.glob('sig/**/*.rbs').sort.reject { |path| excluded.any? { |root| Paths.within?(path, root) } }
     end
 
     def kinds_for(path)

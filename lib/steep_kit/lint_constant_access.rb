@@ -12,7 +12,8 @@ module SteepKit
   # Rubydex-backed key check: every literal `[]`/`fetch` key at every resolved
   # workspace reference to a record-typed constant must exist in the record.
   class LintConstantAccess
-    ACCESS_METHODS = %i[[] fetch].freeze
+    SINGLE_KEY_METHODS = %i[[] fetch key? has_key? include? member?].freeze
+    MULTI_KEY_METHODS = %i[values_at slice except].freeze
 
     RecordConstant = Data.define(:fqn, :keys)
     Reference = Data.define(:path, :line, :column, :record)
@@ -127,8 +128,7 @@ module SteepKit
       index = refs.to_h { |ref| [[ref.line, ref.column], ref.record] }
       violations = []
       SourceAnalysis.each_node(program) do |node|
-        violation = call_violation(path, index, node) if node.is_a?(Prism::CallNode)
-        violations << violation if violation
+        violations.concat(call_violations(path, index, node)) if node.is_a?(Prism::CallNode)
       end
       violations
     end
@@ -139,21 +139,28 @@ module SteepKit
       nil
     end
 
-    def call_violation(path, index, call)
-      key = literal_key(call)
-      return unless key
+    def call_violations(path, index, call)
+      keys = literal_keys(call)
+      return [] if keys.empty?
 
       record = referenced_record(index, call.receiver)
-      return if record.nil? || record.keys.include?(key)
+      return [] if record.nil?
 
-      Violation.new(path:, line: call.location.start_line, fqn: record.fqn, key:, keys: record.keys)
+      keys.reject { |key| record.keys.include?(key) }.map do |key|
+        Violation.new(path:, line: call.location.start_line, fqn: record.fqn, key:, keys: record.keys)
+      end
     end
 
-    def literal_key(call)
-      return unless ACCESS_METHODS.include?(call.name)
-
-      argument = call.arguments&.arguments&.first
-      argument.unescaped.to_sym if argument.is_a?(Prism::SymbolNode)
+    def literal_keys(call)
+      arguments = call.arguments&.arguments || []
+      if SINGLE_KEY_METHODS.include?(call.name)
+        first = arguments.first
+        first.is_a?(Prism::SymbolNode) ? [first.unescaped.to_sym] : []
+      elsif MULTI_KEY_METHODS.include?(call.name)
+        arguments.grep(Prism::SymbolNode).map { |argument| argument.unescaped.to_sym }
+      else
+        []
+      end
     end
 
     def referenced_record(index, receiver)

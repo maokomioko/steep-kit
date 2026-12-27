@@ -1,14 +1,16 @@
 require 'rake'
 require_relative 'config'
 require_relative 'rbs_rails_regen'
+require_relative 'rbs_rails_scopes'
 require_relative 'rbs_rails_scratch'
 
 # Rake glue for a consuming Rails app: `require 'steep_kit/rbs_rails_tasks'`
 # inside a LoadError rescue where production bundles exclude the typecheck group.
 namespace :rbs_rails do
-  # rbs_rails records `enum` calls through a hook installed before models load.
+  # rbs_rails records `enum` calls and SteepKit records `scope` calls before models load.
   task :install_hooks do
     require 'rbs_rails/active_record/enum'
+    SteepKit::RbsRailsScopes.install!
   end
 
   desc 'Regenerate sig/rbs_rails from the schema through a scratch database'

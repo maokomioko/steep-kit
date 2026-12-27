@@ -5,10 +5,10 @@ require_relative 'paths'
 require_relative 'rbs_rails_postprocess'
 
 module SteepKit
-  # The Rails side of `steep-kit rbs-rails`: loads the committed schema
-  # (`db/schema.rb` or `db/structure.sql`) into a purged scratch database,
-  # generates model and path helper signatures via rbs_rails, and runs
-  # RbsRailsPostprocess over each model signature before writing.
+  # The ActiveRecord/Rails side of `steep-kit rbs-rails`: loads the committed
+  # schema (`db/schema.rb` or `db/structure.sql`) into a purged scratch database
+  # (unless load_schema: false), generates model (and full-run path helper)
+  # signatures via rbs_rails, runs RbsRailsPostprocess, and removes stale files.
   class RbsRailsScratch
     CONFIG_FILES = %w[.rbs_rails.rb config/rbs_rails.rb].freeze
     GENERATED_HEADER = '# resolve-type-names: false'.freeze
@@ -41,14 +41,14 @@ module SteepKit
     end
 
     Runtime = Data.define(:application, :base, :database_tasks, :hash_config, :schema_format) do
-      def initialize(application:, base:, database_tasks:, hash_config:, schema_format: :ruby)
+      def initialize(application: nil, base: nil, database_tasks: nil, hash_config: nil, schema_format: :ruby)
         super
       end
 
       def self.current
         format = defined?(::ActiveRecord) && ::ActiveRecord.respond_to?(:schema_format) ? ::ActiveRecord.schema_format : :ruby
         new(
-          application: Rails.application,
+          application: (defined?(::Rails) ? ::Rails.application : nil),
           base: ActiveRecord::Base,
           database_tasks: ActiveRecord::Tasks::DatabaseTasks,
           hash_config: ActiveRecord::DatabaseConfigurations::HashConfig,
@@ -64,19 +64,27 @@ module SteepKit
       @runtime = runtime
       @generator = options.fetch(:generator) { Generator.new(@root) }
       @settings = options.fetch(:settings) { Config.rbs_rails_settings }
+      @load_schema = options.fetch(:load_schema, true)
     end
 
     def call
       @stdout.puts("rbs-rails: limiting to #{@only.join(', ')}") if @only
-      load_schema
+      load_schema if @load_schema
       signatures = generated_models.to_h { |klass| [signature_path(klass), signature(klass)] }
-      outputs = signatures.transform_values(&:rbs).merge(@generator.signature_root.join('path_helpers.rbs') => @generator.path_helpers_rbs)
+      outputs = build_outputs(signatures)
       outputs.each { |path, rbs| @generator.write(path, rbs) }
       report(signatures.values)
-      remove_stale(outputs.keys) unless @only
+      @only ? remove_moved_stale(outputs.keys) : remove_stale(outputs.keys)
     end
 
     private
+
+    def build_outputs(signatures)
+      outputs = signatures.transform_values(&:rbs)
+      include_helpers = !@only && @settings.path_helpers && @generator.respond_to?(:path_helpers_rbs)
+      outputs[@generator.signature_root.join('path_helpers.rbs')] = @generator.path_helpers_rbs if include_helpers
+      outputs
+    end
 
     def primary_config
       @primary_config ||= @runtime.base.connection_db_config
@@ -103,7 +111,7 @@ module SteepKit
     end
 
     def generated_models
-      @runtime.application.eager_load!
+      @runtime.application&.eager_load!
       models = @runtime.base.descendants.select { |klass| candidate?(klass) }
       check_names!(models)
       check_tables!(models)
@@ -137,12 +145,7 @@ module SteepKit
     end
 
     def signature(klass)
-      RbsRailsPostprocess.new(
-        klass,
-        postgres_arrays: @settings.postgres_arrays,
-        custom_type_rbs_type: @settings.custom_type_rbs_type,
-        pure_nilable_readers: @settings.pure_nilable_readers
-      ).call(@generator.model_rbs(klass))
+      RbsRailsPostprocess.new(klass, settings: @settings).call(@generator.model_rbs(klass))
     end
 
     def signature_path(klass)
@@ -160,6 +163,21 @@ module SteepKit
       stale = @generator.signature_root.glob('**/*.rbs').select { |file| !kept.include?(file.expand_path) && generated?(file) }
       stale.each(&:delete)
       @stdout.puts("rbs-rails: removed #{stale.size} stale signature(s)")
+    end
+
+    def remove_moved_stale(written)
+      kept = written.map(&:expand_path)
+      patterns = @only.map { |name| /^\s*(?:module ::#{Regexp.escape(name)}::GeneratedAttributeMethods\b|extend ::ActiveRecord::Base::ClassMethods\[::#{Regexp.escape(name)},)/ }
+      stale = @generator.signature_root.glob('**/*.rbs').select do |file|
+        !kept.include?(file.expand_path) && generated?(file) && declares_any?(file, patterns)
+      end
+      stale.each(&:delete)
+      @stdout.puts("rbs-rails: removed #{stale.size} moved signature(s)") if stale.any?
+    end
+
+    def declares_any?(file, patterns)
+      content = file.read(encoding: 'UTF-8')
+      patterns.any? { |pattern| pattern.match?(content) }
     end
 
     def generated?(file)

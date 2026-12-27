@@ -238,6 +238,7 @@ module SteepKit
         OptionParser.new { |parser| options.setup_library_options(parser) }.parse!(library_argv(config))
 
         env = RBS::Environment.from_loader(options.loader)
+        add_gem_signatures(env, config) if config
         add_inline_sources(env, config) if config
         env.resolve_type_names
       end
@@ -252,7 +253,8 @@ module SteepKit
         return Shellwords.shellsplit(@opt) if @opt
 
         dirs = (@signature_dirs || discovered_signature_dirs(config)).flat_map { |dir| ['-I', dir.to_s] }
-        libs = @libraries.flat_map { |library| ['-r', library.to_s] }
+        libraries = (@libraries + (config ? config.libraries : [])).uniq
+        libs = libraries.flat_map { |library| ['-r', library.to_s] }
         dirs + libs
       end
 
@@ -264,8 +266,22 @@ module SteepKit
         dirs.map(&:to_s)
       end
 
+      def add_gem_signatures(env, config)
+        config.gem_signature_paths.each do |relative_or_abs|
+          target = Pathname(relative_or_abs).expand_path(config.root)
+          files = target.directory? ? target.glob('**/*.rbs').sort : [target]
+          files.each { |file| add_rbs_file(env, file) }
+        end
+      end
+
+      def add_rbs_file(env, file)
+        buffer = RBS::Buffer.new(name: file.to_s, content: file.read(encoding: 'UTF-8'))
+        _, directives, declarations = RBS::Parser.parse_signature(buffer)
+        env.add_source(RBS::Source::RBS.new(buffer, directives, declarations))
+      end
+
       def add_inline_sources(env, config)
-        SourceFiles.new(root: config.root).analyses(config.signature_paths).each do |analysis|
+        SourceFiles.new(root: config.root, exclude: config.exclude_patterns).analyses(config.signature_paths).each do |analysis|
           env.add_source(analysis.rbs_source)
         end
       end
@@ -289,7 +305,10 @@ module SteepKit
       end
 
       def filtered_frames(locations)
-        locations.map(&:to_s).grep(%r{/(app|lib|spec|test)/}).grep_v(%r{/gems/|steep_kit/runtime})
+        root_prefix = "#{@root}#{File::SEPARATOR}"
+        locations.map(&:to_s).select do |frame|
+          frame.start_with?(root_prefix) || frame.match?(%r{/(app|lib|packs|slices|adapters|spec|test)/})
+        end.grep_v(%r{/gems/|steep_kit/runtime})
       end
 
       def entry(violation, detail, self_class, trace, frames)
