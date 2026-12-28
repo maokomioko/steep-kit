@@ -69,13 +69,40 @@ RSpec.describe SteepKit::CLI do
       end
     end
 
+    it 'runs lint-boundaries from the boundaries section' do
+      with_fixture(base_files, boundaries_config) do |root|
+        expect(cli_for(root).run(%w[lint-boundaries])).to eq(0)
+        expect(stdout.string).to include('lint-boundaries: 0 cross-package references respect the boundaries of 2 packages')
+
+        expect(cli_for(root).run(%w[lint-boundaries --help])).to eq(0)
+        expect(stdout.string).to include('Usage: steep-kit lint-boundaries — check package boundaries (dependencies, privacy, visibility) from `boundaries:`')
+      end
+    end
+
+    it 'fails lint-boundaries with problems and rejects arguments' do
+      with_fixture(base_files.merge('packs/a/package.yml' => "dependencies: []\n", 'packs/a/x.rb' => "Widget\n"), boundaries_config) do |root|
+        expect(cli_for(root).run(%w[lint-boundaries])).to eq(1)
+        expect(stderr.string).to include('lint-boundaries: 1 violation(s):')
+
+        expect(cli_for(root).run(%w[lint-boundaries extra])).to eq(1)
+        expect(stderr.string).to include('steep-kit lint-boundaries: invalid argument: extra')
+      end
+    end
+
+    it 'refuses lint-boundaries without a boundaries section' do
+      with_fixture do |root|
+        expect(cli_for(root).run(%w[lint-boundaries])).to eq(1)
+        expect(stderr.string).to include('steep-kit lint-boundaries: boundaries is not configured in the steep-kit config')
+      end
+    end
+
     it 'prints version, usage, fast usage, and unknown command errors' do
       with_fixture do |root|
         expect(cli_for(root).run(['--version'])).to eq(0)
         expect(stdout.string).to include("steep-kit #{SteepKit::VERSION}")
 
         expect(cli_for(root).run(['--help'])).to eq(0)
-        expect(stdout.string).to include('Usage: steep-kit')
+        expect(stdout.string).to include('Usage: steep-kit').and include('lint-boundaries').and include('RBS collection, package boundaries, inline lint')
 
         expect(cli_for(root).run(%w[fast --help])).to eq(0)
         expect(stdout.string).to include('Usage: steep-kit fast')

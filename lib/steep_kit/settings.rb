@@ -1,3 +1,4 @@
+require_relative 'boundaries/settings'
 require_relative 'error'
 require_relative 'macro_rule'
 
@@ -41,9 +42,12 @@ module SteepKit
       end
     end
 
-    Checks = Data.define(:rbs_collection, :lint_inline, :lint_shadowed_types, :lint_constant_access, :projected_freshness) do
+    Checks = Data.define(:rbs_collection, :lint_inline, :lint_shadowed_types, :lint_constant_access, :lint_boundaries, :projected_freshness) do
       def self.default
-        new(rbs_collection: true, lint_inline: true, lint_shadowed_types: true, lint_constant_access: true, projected_freshness: true)
+        new(
+          rbs_collection: true, lint_inline: true, lint_shadowed_types: true, lint_constant_access: true,
+          lint_boundaries: true, projected_freshness: true
+        )
       end
 
       def self.parse(raw)

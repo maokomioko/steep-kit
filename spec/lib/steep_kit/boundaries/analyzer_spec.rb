@@ -1,0 +1,165 @@
+RSpec.describe SteepKit::Boundaries::Analyzer do
+  def mine(source)
+    base_files.merge('packs/a/models/mine.rb' => source)
+  end
+
+  describe 'host directories' do
+    let(:lib_files) { base_files.merge('lib/foo.rb' => "class Foo\nend\n", 'packs/a/models/user.rb' => "class User\n  X = Foo\nend\n") }
+
+    it 'reports a misspelled entry although another entry exists' do
+      expect(boundary_errors(lib_files, config: boundaries_config_with("  host: [app, lbi]\n"))).to eq(['boundaries.host lbi matches no directory (globs are not supported)'])
+    end
+
+    it 'reports every entry when none exists' do
+      expect(boundary_errors(base_files, config: boundaries_config_with("  host: [apps, libs]\n"))).to eq(
+        ['boundaries.host apps matches no directory (globs are not supported)', 'boundaries.host libs matches no directory (globs are not supported)']
+      )
+    end
+
+    it 'lets the default entries be absent while another exists' do
+      expect(boundary_errors(base_files.merge('lib/foo.rb' => "class Foo\nend\n"))).to eq([])
+      expect(boundary_errors(base_files.merge('packs/a/models/user.rb' => "class User\nend\n"), config: boundaries_config_with("  host: [app, lib]\n"))).to eq([])
+    end
+
+    it 'rejects an empty host list' do
+      with_fixture(base_files, boundaries_config_with("  host: []\n")) do |root|
+        expect { SteepKit::Config.load(root:) }.to raise_error(SteepKit::Error, 'boundaries.host must not be empty')
+      end
+    end
+
+    it 'keeps a sibling directory that shares a package name prefix in the host' do
+      files = {
+        'packs/a/package.yml' => manifest, 'packs/a/models/a_base.rb' => "class ABase\nend\n",
+        'packs/b/package.yml' => manifest, 'packs/b/public/models/widget.rb' => "class Widget\nend\n",
+        'packs/ab/x.rb' => "class Ab\n  X = Widget\nend\n"
+      }
+      config = "signature_paths: [app]\nboundaries:\n  packages: [packs/a, packs/b]\n  sources: ['packs/**/*.rb']\n  host: [packs/ab]\n"
+
+      expect(boundary_violations(files, config:)).to eq([])
+    end
+  end
+
+  describe 'settings' do
+    it 'accepts an empty exclude list' do
+      expect(boundary_errors(base_files, config: boundaries_config_with("  exclude: []\n"))).to eq([])
+    end
+  end
+
+  describe 'coverage' do
+    it 'reports a package whose only scanned files lie in a sibling directory with the same prefix' do
+      files = base_files.merge('packs/c/package.yml' => manifest, 'packs/cc/package.yml' => manifest, 'packs/cc/models/cc_base.rb' => "class CcBase\nend\n")
+
+      expect(boundary_errors(files)).to eq(['package packs/c has no scanned files; check boundaries.sources'])
+    end
+  end
+
+  describe 'packages' do
+    it 'gives a file to the deepest package' do
+      files = base_files.merge('packs/a/inner/package.yml' => manifest, 'packs/a/inner/models/inner.rb' => "class Inner\n  X = Widget\nend\n")
+      config = "signature_paths: [app]\nboundaries:\n  packages: [packs/a, packs/a/inner, packs/b]\n  sources: ['{app,packs}/**/*.rb']\n"
+
+      expect(boundary_violations(files, config:)).to eq(['packs/a/inner/models/inner.rb:2: Widget belongs to packs/b, which packs/a/inner does not depend on'])
+    end
+
+    it 'does not treat a sibling of the public directory as public' do
+      files = base_files.merge('packs/b/publicity/gadget.rb' => "class Gadget\nend\n", 'packs/a/models/mine.rb' => "class Mine\n  X = Gadget\nend\n")
+
+      expect(boundary_violations(files)).to eq(['packs/a/models/mine.rb:2: Gadget is private to packs/b (packs/b/publicity/gadget.rb)'])
+    end
+
+    it 'checks visible_to against the referencing package, not the owner' do
+      files = base_files.merge(
+        'packs/a/package.yml' => manifest, 'packs/b/package.yml' => manifest(visible_to: ['packs/b']),
+        'app/models/host_user.rb' => "class HostUser\n  X = Widget\nend\n"
+      )
+
+      expect(boundary_violations(files)).to eq(['app/models/host_user.rb:2: Widget belongs to packs/b, which is not visible to the host'])
+    end
+
+    it 'reads a declared dependency in one direction' do
+      files = base_files.merge('packs/a/package.yml' => manifest, 'packs/b/package.yml' => manifest(['packs/a']), 'packs/a/models/mine.rb' => "class Mine\n  X = Widget\nend\n")
+
+      expect(boundary_violations(files)).to eq(['packs/a/models/mine.rb:2: Widget belongs to packs/b, which packs/a does not depend on'])
+    end
+  end
+
+  describe 'results' do
+    it 'does not judge anything while there are errors' do
+      analysis = analyze_boundaries(mine("class Mine\n  X = Secret\nend\n").merge('packs/b/package.yml' => "dependencies: 5\n"))
+
+      expect([analysis.errors.size, analysis.violations, analysis.references]).to eq([1, [], []])
+    end
+
+    it 'reports one violation per reason for a constant named twice on a line' do
+      expect(boundary_violations(mine("class Mine\n  X = [Secret, 'Secret'.constantize]\nend\n")).size).to eq(1)
+    end
+
+    it 'reports each constant on a line' do
+      files = mine("class Mine\n  X = [Secret, Other]\nend\n").merge('packs/b/models/other.rb' => "class Other\nend\n")
+
+      expect(boundary_violations(files).size).to eq(2)
+    end
+
+    it 'counts a repeated reference once' do
+      status, stdout, = run_boundaries(mine("class Mine\n  X = [Widget, Widget]\nend\n"))
+
+      expect([status, stdout]).to eq([0, "lint-boundaries: 1 cross-package references respect the boundaries of 2 packages\n"])
+    end
+
+    it 'counts cross-package references only in the summary' do
+      stdout = run_boundaries(mine("class Mine\n  X = ABase\n  Y = Widget\nend\n"))[1]
+
+      expect(stdout).to include(': 1 cross-package references')
+    end
+
+    it 'orders references on one line by kind' do
+      analysis = analyze_boundaries(mine("class Mine\n  X = ['Widget'.constantize, Widget]\nend\n"))
+
+      expect(analysis.references.select { |reference| reference.path == 'packs/a/models/mine.rb' }.map(&:kind)).to eq(%i[constant string])
+    end
+
+    it 'keeps same-package references' do
+      analysis = analyze_boundaries(mine("class Mine\n  X = ABase\nend\n"))
+
+      expect(analysis.references.map(&:constant)).to include('ABase')
+    end
+
+    it 'lists manifest errors before source errors' do
+      files = base_files.merge('packs/b/package.yml' => "dependencies: 5\n", 'packs/a/models/bad.rb' => "class Bad\n  X = ;\nend\n")
+
+      expect(boundary_errors(files).map { |error| error[/\A[^:]+/] }).to eq(%w[packs/b/package.yml packs/a/models/bad.rb])
+    end
+  end
+
+  describe 'templates' do
+    def template(source)
+      base_files.merge('packs/a/views/x.html.erb' => source)
+    end
+
+    it 'never reports a line below 1' do
+      expect(boundary_errors(template("<% if x %>\n"))).to all(match(/x\.html\.erb:[1-9]/))
+    end
+
+    it 'defines nothing' do
+      expect(refs("<% module Shop; end %>\n", path: 'packs/a/views/x.html.erb')).to be_empty
+    end
+
+    it 'reads a double-equals tag' do
+      expect(refs("<%== Widget %>\n", files: base_files, path: 'packs/a/views/x.html.erb')).to eq(['packs/a/views/x.html.erb:1 Widget -> packs/b (constant)'])
+    end
+
+    it 'reads trim-mode tags' do
+      source = "<%- if flag -%>\n<%= Widget %>\n<%- end -%>\n"
+
+      expect(refs(source, files: base_files, path: 'packs/a/views/x.html.erb')).to eq(['packs/a/views/x.html.erb:2 Widget -> packs/b (constant)'])
+    end
+
+    it 'reads a tag that spans lines' do
+      expect(refs("<%\n  x = Widget\n%>\n", files: base_files, path: 'packs/a/views/x.html.erb')).to eq(['packs/a/views/x.html.erb:2 Widget -> packs/b (constant)'])
+    end
+
+    it 'numbers an unterminated tag from the whole template' do
+      expect(boundary_errors(template("one\n<%= a %>\nthree\n<% oops\n"))).to eq(['packs/a/views/x.html.erb:4: syntax error: unterminated ERB tag'])
+    end
+  end
+end

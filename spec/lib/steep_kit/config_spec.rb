@@ -41,7 +41,7 @@ RSpec.describe SteepKit::Config do
 
       expect(config.projected_root).to eq('sig/projected')
       expect(config.projections).to have_attributes(data_structs: true, aliases: true, attr_json: false)
-      expect(config.checks).to have_attributes(rbs_collection: true, lint_inline: true, lint_constant_access: true, projected_freshness: true)
+      expect(config.checks).to have_attributes(rbs_collection: true, lint_inline: true, lint_constant_access: true, lint_boundaries: true, projected_freshness: true)
       expect(config.steep).to have_attributes(
         literal_constants: true, value_classes: true, alias_skip: true,
         signature_only_donors: true, index_signatures: true, compact_completed_typing: true, fast_group: nil
@@ -122,6 +122,59 @@ RSpec.describe SteepKit::Config do
       expect { build.call(superclasses: ['Engine.record_base']) }.to raise_error(SteepKit::Error, /superclasses must be a mapping/)
       expect { build.call(projections: { attr_json: 'yes' }) }.to raise_error(SteepKit::Error, /must be a boolean/)
       expect { build.call(rbs_rails: { scratch_suffix: '' }) }.to raise_error(SteepKit::Error, /non-empty string/)
+    end
+
+    it 'leaves boundaries off unless the section is present' do
+      expect(described_class.new(root:, signature_paths: ['app']).boundaries).to be_nil
+    end
+
+    it 'parses the boundaries section with defaults' do
+      config = described_class.new(root:, signature_paths: ['app'], boundaries: { packages: ['packs/*'], sources: ['app/**/*.rb'] })
+
+      expect(config.boundaries).to have_attributes(
+        packages: ['packs/*'], sources: ['app/**/*.rb'], exclude: [], host: %w[app lib], public_path: 'public', inflections: nil
+      )
+      expect(config.boundaries).to be_frozen
+    end
+
+    it 'parses explicit boundaries settings' do
+      config = described_class.new(
+        root:, signature_paths: ['app'],
+        boundaries: { packages: ['engines/*'], sources: ['lib/**/*.rb'], exclude: ['lib/gen/**'], host: ['lib'], public_path: 'api', inflections: 'config/inflections.rb' }
+      )
+
+      expect(config.boundaries).to have_attributes(exclude: ['lib/gen/**'], host: ['lib'], public_path: 'api', inflections: 'config/inflections.rb')
+    end
+
+    it 'cleans leading ./ and trailing slashes from boundaries paths' do
+      config = described_class.new(
+        root:, signature_paths: ['app'], boundaries: { packages: ['./packs/*'], sources: ['./app/**/*.rb'], host: ['app/'], public_path: 'public/' }
+      )
+
+      expect(config.boundaries).to have_attributes(packages: ['packs/*'], sources: ['app/**/*.rb'], host: ['app'], public_path: 'public')
+    end
+
+    it 'rejects malformed boundaries sections' do
+      build = ->(boundaries) { described_class.new(root:, signature_paths: ['app'], boundaries:) }
+      valid = { packages: ['packs/*'], sources: ['app/**/*.rb'] }
+
+      expect { build.call(['packs/*']) }.to raise_error(SteepKit::Error, /boundaries must be a mapping/)
+      expect { build.call(valid.merge(bogus: 1)) }.to raise_error(SteepKit::Error, /boundaries has unknown keys: bogus/)
+      expect { build.call(valid.except(:packages)) }.to raise_error(SteepKit::Error, /boundaries.packages is required/)
+      expect { build.call(valid.merge(packages: 'packs')) }.to raise_error(SteepKit::Error, /boundaries.packages must be an array/)
+      expect { build.call(valid.merge(packages: [])) }.to raise_error(SteepKit::Error, /boundaries.packages must not be empty/)
+      expect { build.call(valid.merge(sources: [])) }.to raise_error(SteepKit::Error, /boundaries.sources must not be empty/)
+    end
+
+    it 'rejects malformed boundaries entries' do
+      build = ->(boundaries) { described_class.new(root:, signature_paths: ['app'], boundaries:) }
+      valid = { packages: ['packs/*'], sources: ['app/**/*.rb'] }
+
+      expect { build.call(valid.merge(exclude: 'tmp')) }.to raise_error(SteepKit::Error, /boundaries.exclude must be an array/)
+      expect { build.call(valid.merge(host: [''])) }.to raise_error(SteepKit::Error, /boundaries.host entries must be non-empty strings/)
+      expect { build.call(valid.merge(packages: ['/abs'])) }.to raise_error(SteepKit::Error, /relative to the repository root/)
+      expect { build.call(valid.merge(sources: ['../x/**'])) }.to raise_error(SteepKit::Error, /inside the repository root/)
+      expect { build.call(valid.merge(public_path: 3)) }.to raise_error(SteepKit::Error, /boundaries.public_path entries must be non-empty strings/)
     end
 
     it 'rejects malformed path entries' do

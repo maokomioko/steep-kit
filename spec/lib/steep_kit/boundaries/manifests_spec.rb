@@ -1,0 +1,89 @@
+RSpec.describe SteepKit::Boundaries::Manifests do
+  def packages_config(patterns)
+    "signature_paths: [app]\nboundaries:\n  packages: #{patterns.inspect}\n  sources: ['{app,packs}/**/*.rb']\n"
+  end
+
+  describe 'discovery' do
+    it 'reads a package once when patterns overlap' do
+      files = base_files.merge('packs/a/package.yml' => "dependencies: 5\n")
+
+      expect(boundary_errors(files, config: packages_config(%w[packs/* packs/a]))).to eq(['packs/a/package.yml: dependencies must be an array'])
+    end
+
+    it 'reads packages in sorted order whatever the pattern order' do
+      files = base_files.merge('packs/a/package.yml' => "dependencies: 5\n", 'packs/b/package.yml' => "dependencies: 5\n")
+
+      expect(boundary_errors(files, config: packages_config(%w[packs/b packs/a]))).to eq(
+        ['packs/a/package.yml: dependencies must be an array', 'packs/b/package.yml: dependencies must be an array']
+      )
+    end
+
+    it 'ignores files that match a package pattern' do
+      expect(boundary_errors(base_files.merge('packs/README.md' => "hi\n"))).to eq([])
+    end
+  end
+
+  describe 'reading' do
+    it 'reports a package.yml that is a directory as missing' do
+      files = base_files.merge('packs/c/package.yml/keep' => 'x', 'packs/c/models/c_base.rb' => "class CBase\nend\n")
+
+      expect(boundary_errors(files)).to eq(['packs/c/package.yml: package.yml is missing'])
+    end
+
+    it 'reports YAML aliases as invalid YAML' do
+      files = base_files.merge('packs/b/package.yml' => "dependencies: &x []\nvisible_to: *x\n")
+
+      expect(boundary_errors(files)).to match([%r{\Apacks/b/package\.yml: invalid YAML}])
+    end
+
+    it 'names the supported keys when it meets others' do
+      files = base_files.merge('packs/b/package.yml' => "dependencies: []\nenforce_privacy: true\npublic_path: app/public\n")
+
+      expect(boundary_errors(files)).to eq(['packs/b/package.yml: unknown keys: enforce_privacy, public_path (only dependencies and visible_to are supported)'])
+    end
+  end
+
+  describe 'a malformed visible_to' do
+    it 'reports only itself when it is null' do
+      files = base_files.merge('packs/b/package.yml' => "dependencies: []\nvisible_to:\n")
+
+      expect(boundary_errors(files)).to eq(['packs/b/package.yml: visible_to must be an array'])
+    end
+
+    it 'reports only itself when an entry is not a string' do
+      files = base_files.merge('packs/b/package.yml' => "dependencies: []\nvisible_to: [5]\n")
+
+      expect(boundary_errors(files)).to eq(['packs/b/package.yml: visible_to entries must be non-empty strings'])
+    end
+  end
+
+  describe 'cycles' do
+    it 'lists cycles sorted' do
+      files = package_set('a' => %w[b], 'b' => %w[a c], 'c' => %w[d], 'd' => %w[c])
+
+      expect(boundary_errors(files)).to eq(['dependency cycle: packs/a -> packs/b -> packs/a', 'dependency cycle: packs/c -> packs/d -> packs/c'])
+    end
+
+    it 'finds a cycle behind a branch without a back edge' do
+      files = package_set('a' => %w[b], 'b' => %w[c d], 'c' => %w[a], 'd' => [])
+
+      expect(boundary_errors(files)).to eq(['dependency cycle: packs/a -> packs/b -> packs/c -> packs/a'])
+    end
+
+    it 'does not report a diamond' do
+      expect(boundary_errors(package_set('a' => %w[b c], 'b' => [], 'c' => %w[b]))).to eq([])
+    end
+
+    it 'reports a three-package cycle with a chord as one cycle' do
+      expect(boundary_errors(package_set('a' => %w[b], 'b' => %w[c], 'c' => %w[a b]))).to eq(['dependency cycle: packs/a -> packs/b -> packs/c -> packs/a'])
+    end
+
+    it 'follows dependencies in sorted order' do
+      expect(boundary_errors(package_set('a' => %w[c b], 'b' => %w[a], 'c' => %w[a]))).to eq(['dependency cycle: packs/a -> packs/b -> packs/a'])
+    end
+
+    it 'reports the shortest cycle' do
+      expect(boundary_errors(package_set('a' => %w[b c], 'b' => %w[a], 'c' => %w[d], 'd' => %w[a]))).to eq(['dependency cycle: packs/a -> packs/b -> packs/a'])
+    end
+  end
+end

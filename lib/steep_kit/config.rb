@@ -13,11 +13,11 @@ module SteepKit
     REQUIRED_KEYS = %i[signature_paths].freeze
     OPTIONAL_KEYS = %i[
       checked_paths exclude_paths projected_root libraries gem_signatures emit_path
-      projections checks steep mixins superclasses rbs_rails
+      projections checks steep mixins superclasses rbs_rails boundaries
     ].freeze
     OPTION_KEYS = %i[
       config_path exclude_paths libraries gem_signatures emit_path
-      projections checks steep mixins superclasses rbs_rails
+      projections checks steep mixins superclasses rbs_rails boundaries
     ].freeze
 
     GEM_SIGNATURE_KEYS = %i[gem path].freeze
@@ -67,7 +67,7 @@ module SteepKit
 
     attr_reader :root, :config_path, :signature_paths, :checked_paths, :donor_paths, :projected_root,
                 :signature_patterns, :checked_patterns, :exclude_patterns, :exclude_paths, :libraries,
-                :gem_signatures, :emit_path, :projections, :checks, :steep, :rbs_rails, :conventions
+                :gem_signatures, :emit_path, :projections, :checks, :steep, :rbs_rails, :boundaries, :conventions
 
     class << self
       attr_reader :current
@@ -180,6 +180,7 @@ module SteepKit
       @checks = Settings::Checks.parse(options[:checks])
       @steep = Settings::Steep.parse(options[:steep])
       @rbs_rails = Settings::RbsRails.parse(options[:rbs_rails])
+      @boundaries = Settings::Boundaries.parse(options[:boundaries])
       @conventions = Conventions.parse(mixins: options[:mixins], superclasses: options[:superclasses])
     end
 
