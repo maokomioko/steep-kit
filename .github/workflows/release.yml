@@ -1,0 +1,36 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to publish, for example v1.2.3
+        required: true
+        type: string
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+          ruby-version: ruby
+      - name: Check that the tag names the gem version
+        run: |
+          version=$(ruby -r ./lib/steep_kit/version -e 'print SteepKit::VERSION')
+          test "$TAG" = "v$version" || { echo "::error::tag $TAG does not name gem version $version"; exit 1; }
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+      - uses: rubygems/release-gem@v1
