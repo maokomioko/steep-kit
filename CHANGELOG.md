@@ -21,6 +21,14 @@ Strict package boundaries without Packwerk.
   not count), unscanned packages, misspelled `host` entries and unreadable or escaping sources/manifests/inflections are
   errors, and any violation exits non-zero. Packwerk users: `package.yml` accepts only `dependencies` and `visible_to`,
   and `package_todo.yml` is not read (see the README).
+- **Extensionless sources:** `boundaries.sources` can list command directories such as `bin/*`. A file without an
+  extension is classified by its first line (a non-Ruby shebang leaves it out of the scan, anything else is Ruby), and
+  a file reached through a symlink (file or directory) that is also matched is scanned once under the real path; a
+  symlinked YAML file in `yaml_references` follows the same rule.
+- **YAML references:** `boundaries.yaml_references` (`files` patterns plus mapping `keys`) makes constant paths named
+  as values of those keys in YAML files (schedules, routing tables, registries) references of kind `:yaml`, judged like
+  any other reference from the package that contains the file, or the host. Patterns that match nothing and YAML syntax
+  errors are errors; `exclude` does not apply.
 - **Gate integration:** `steep-kit` runs the check right after the RBS collection step when `boundaries:` is
   configured; set `checks.lint_boundaries: false` to skip it. `SteepKit::Boundaries.analyze(config)` exposes the
   errors, violations and resolved references for scripts.

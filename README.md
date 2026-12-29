@@ -548,13 +548,38 @@ boundaries:
     - lib
   public_path: public    # optional, default "public": a package's public API directory
   inflections: config/initializers/inflections.rb  # optional: Ruby file `load`ed (it is executed) before inferring association class names
+  yaml_references:       # optional, default []: YAML files whose values name constants
+    - files: ['config/*_jobs.yml']
+      keys: [job, worker]
 ```
 
 Every `sources` entry must match at least one regular file (a directory match does not count; write `config/**/*.rb`,
 not `config`), so drop `Gemfile`, `Rakefile` or the root globs from the sample if your repository has none. Every
 `host` entry must be an existing directory, except that a default `app` or `lib` may be absent while another entry
 exists; set `host: []` when a repository has no host-owned directories. Only files ending in `.erb` go through the ERB
-skeleton; every other file is parsed as Ruby.
+skeleton; every other file is parsed as Ruby, except an extensionless file (a command such as `bin/setup`), which is
+classified by its first line: a `#!` line containing `ruby` (any case) is Ruby, a `#!` line without it is not Ruby and
+is left out without an error (it still counts as a match for its pattern), and anything else (no shebang, an empty file,
+a byte order mark first) is Ruby, so `Gemfile` and `Rakefile` keep working. A file with an extension is never
+classified by its first line, so a non-Ruby file with an extension that `sources` matches is still an error. Each file is
+scanned once: when a matched path reaches another matched path through a symlink (a linked file or a linked directory,
+also through a chain), only the real path is scanned; a symlink whose target is not matched is scanned under the symlink
+path, so two links to one unmatched target are scanned twice. Whether a file has an extension is decided by its base
+name (`.tool` has none, `tool.` has one), a symlink is classified by its own name but its target's first line, and
+`ruby` counts when it appears anywhere in the first 1024 bytes of the `#!` line.
+
+**YAML references.** Applications often name classes in YAML (schedules, routing tables, registries), which the Ruby
+scan cannot see. Each `yaml_references` entry has exactly `files` (a non-empty array of patterns, validated like
+`sources`) and `keys` (a non-empty array of mapping keys). Every `files` pattern must match at least one regular file,
+with the same safety checks as `sources`; `exclude` does not apply. Files are read with the YAML syntax tree only (no
+ERB, no object loading, aliases are not followed), and a YAML syntax error is an error reported with the file and line.
+In every mapping at any depth of every document, the value of a pair whose key is one of `keys` counts when it is a
+scalar, or for each scalar item when it is a sequence, and only when its text is a constant path (`Billing::Invoice`,
+optionally quoted or prefixed with `::`); other text, numbers, nested mappings and aliases are ignored. Each name is a
+reference at the scalar's own line, resolved from the top level like a `.constantize` receiver, and made from the
+package that contains the YAML file (otherwise the host). It is judged by the same rules as any other reference, and a
+name that resolves to no owned constant is ignored. A YAML file never owns a constant. A symlinked YAML file follows the same rule as `sources`: it is read once, under its real path, when
+both paths match.
 
 Each package directory holds a `package.yml`:
 
@@ -626,7 +651,8 @@ Namespaces no file is named after (a bare `module Billing` spread over many file
 outer `Foo`), `include` and friends, class and module headers that nest inside or reopen another file's constant,
 constant-path writes that define inside it, `class_name:` and `source_type:` string literals (symbol or string keys),
 `'X::Y'.constantize` / `.safe_constantize` and `ActiveSupport::Inflector.constantize` literals (always resolved from
-top-level `Object`), literal `const_get` / `const_defined?` / `const_set` / `remove_const` / `safe_const_get` calls
+top-level `Object`), constant paths named by the configured keys of YAML files (`yaml_references`, resolved the same
+way), literal `const_get` / `const_defined?` / `const_set` / `remove_const` / `safe_const_get` calls
 (including on a constant receiver such as `Shop.const_get(:Secret)`), inferred `belongs_to` / `has_one` / `has_many` /
 `has_and_belongs_to_many` classes (including string names, `with_options` blocks, and `source:` on `through:`
 associations; inference needs ActiveSupport in the bundle, and meeting an association without it is an error),
@@ -640,13 +666,14 @@ one too (the skeleton is a method body).
 **What it cannot see.** Dynamic reflection beyond literal names (`send`, interpolated names, runtime variables),
 constants reached only through inheritance or `include` (a reference to `Child::CONST` that Ruby resolves in a parent
 is attributed to `Child`), bare top-level classes with no superclass in a file whose name does not match them, YAML or
-other data files, and `polymorphic: true` associations (unless `source_type:` or `class_name:` names a class). Nothing
-is skipped silently except these.
+other data files (except the keys listed in `yaml_references`), and `polymorphic: true` associations (unless
+`source_type:` or `class_name:` names a class). Nothing is skipped silently except these.
 
 Programmatic access: `SteepKit::Boundaries.analyze(config)` returns `errors`, `violations` and every resolved
 `references` entry (path, line, constant, kind, from and to package, owner path, public?). A header that only nests a
 new class or module under a foreign namespace has kind `:nesting`; headers that reopen it and constant writes,
-`const_set` and `remove_const` into it have kind `:definition` (`reopening?` is true only for those).
+`const_set` and `remove_const` into it have kind `:definition` (`reopening?` is true only for those). A constant named
+in a YAML file has kind `:yaml`.
 
 ---
 

@@ -8,6 +8,8 @@ require_relative 'resolver'
 require_relative 'scanner'
 require_relative '../paths'
 require_relative 'sources'
+require_relative 'yaml_scanner'
+require_relative 'yaml_sources'
 
 module SteepKit
   module Boundaries
@@ -26,6 +28,7 @@ module SteepKit
         associations = Associations.new(root: @root, inflections: @settings.inflections)
         scans = scan(files, associations, packages)
         index = Index.new(scans:, packages:, host: @settings.host)
+        yaml = load_yaml_references
 
         @errors.concat(
           index.errors,
@@ -34,7 +37,7 @@ module SteepKit
           coverage_errors(packages, files)
         )
 
-        build(packages, files, scans, index)
+        build(packages, files, scans, index, yaml)
       end
 
       private
@@ -53,6 +56,27 @@ module SteepKit
 
         @errors.concat(sources.errors)
         files
+      end
+
+      # path => [[line, name], ...] for every YAML file an entry matches; the errors of discovery and parsing are kept.
+      def load_yaml_references
+        scanner = YamlScanner.new(root: @root)
+        found = Hash.new { |hash, path| hash[path] = [] }
+
+        @settings.yaml_references.each do |entry|
+          sources = YamlSources.new(root: @root, settings: @settings, patterns: entry.files)
+          sources.files.each { |path| found[path].concat(yaml_names(scanner, path, entry.keys)) }
+          @errors.concat(sources.errors)
+        end
+
+        @errors.uniq!
+        found.transform_values(&:uniq)
+      end
+
+      def yaml_names(scanner, path, keys)
+        names, errors = scanner.call(path, keys)
+        @errors.concat(errors)
+        names
       end
 
       # Compact headers are anchored on names other files define, so files that needed one are scanned again until
@@ -110,8 +134,8 @@ module SteepKit
         ["boundaries.inflections cannot be read: #{path} (#{e.message})"]
       end
 
-      def build(packages, files, scans, index)
-        references = @errors.empty? ? resolve(scans, packages, index) : []
+      def build(packages, files, scans, index, yaml)
+        references = @errors.empty? ? resolve(scans, packages, index, yaml) : []
         judge = Judge.new(packages)
         violations = references.flat_map { |reference| judge.call(reference) }.uniq(&:dedupe_key)
 
@@ -124,11 +148,28 @@ module SteepKit
         )
       end
 
-      def resolve(scans, packages, index)
+      def resolve(scans, packages, index, yaml)
         @packages = packages
 
         resolver = Resolver.new(index)
-        scans.each_value.flat_map { |scan| file_references(scan, resolver) }
+        scans.each_value.flat_map { |scan| file_references(scan, resolver) } + yaml_references(yaml, resolver)
+      end
+
+      def yaml_references(yaml, resolver)
+        yaml.sort.flat_map do |path, names|
+          names.sort.filter_map do |line, name|
+            reference = NameReference.new(
+              kind: :yaml,
+              names: name.split('::'),
+              absolute: true,
+              scopes: [],
+              line:
+            )
+            target = resolver.resolve(reference, path)
+
+            resolved(path, line, :yaml, target) if target
+          end
+        end
       end
 
       def file_references(scan, resolver)
