@@ -4,10 +4,9 @@ require_relative '../paths'
 
 module SteepKit
   module Boundaries
-    # The files scanned for constant references. A pattern that matches nothing, and a match that cannot be read as
-    # a file inside the root, are errors rather than silently missing files. An extensionless file whose first line is
-    # a shebang naming something other than Ruby is not Ruby and is left out; a path that reaches another matched file
-    # through a symlink, even a symlinked directory, is left out too, so each file is scanned once.
+    # Report unmatched patterns and paths outside the root. Skip extensionless scripts
+    # with non-Ruby shebangs. Drop a symlink alias only if the real path is also selected;
+    # otherwise the link's own name determines how the file is scanned.
     class Sources
       SHEBANG_BYTES = 1024
 

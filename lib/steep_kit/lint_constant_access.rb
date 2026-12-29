@@ -9,8 +9,8 @@ require_relative 'source_analysis'
 require_relative 'workspace_graph'
 
 module SteepKit
-  # Rubydex-backed key check: every literal `[]`/`fetch` key at every resolved
-  # workspace reference to a record-typed constant must exist in the record.
+  # Check literal symbol arguments to supported hash methods against the
+  # record keys of constant receivers resolved by Rubydex.
   class LintConstantAccess
     SINGLE_KEY_METHODS = %i[[] fetch key? has_key? include? member?].freeze
     MULTI_KEY_METHODS = %i[values_at slice except].freeze
@@ -126,7 +126,7 @@ module SteepKit
       violations(collect_references(graph, records.values), analyses)
     end
 
-    # One hop only — alias chains stay out of scope.
+    # A single pass can follow an earlier alias, but does not revisit unresolved targets.
     def expand_aliases(graph, records, aliases)
       aliases.each do |candidate|
         target = resolve_target(graph, candidate)

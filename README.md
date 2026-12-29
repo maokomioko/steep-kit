@@ -233,7 +233,7 @@ bundle exec steep-kit lint-boundaries                  # check package boundarie
 bundle exec steep-kit --version                        # print version
 ```
 
-- **`steep-kit` (the gate):** runs enabled stages over one shared parse and stops on the first failure:
+- **`steep-kit` (the gate):** stops on the first failed stage. The source checks after `lint-boundaries` share analyses of `signature_paths`:
   1. `rbs-collection` — clears hook `GIT_*` env vars and verifies the [locked collection](#3-generate-locally-verify-in-ci).
   2. `lint-boundaries` — when a [`boundaries:`](#6-package-boundaries-boundaries) section is configured (and `checks.lint_boundaries` is not `false`), checks declared package dependencies, privacy and visibility. It needs no parse of `signature_paths`, so it also runs when every source stage is disabled.
   3. `lint-inline` — reports native inline parser diagnostics plus inline grammar pitfalls (`SingletonClassDef`, `SingletonClassMember`, `ValueClassBlockDef`, and configured `RequiredMethodType` rules).
@@ -561,10 +561,10 @@ skeleton; every other file is parsed as Ruby, except an extensionless file (a co
 classified by its first line: a `#!` line containing `ruby` (any case) is Ruby, a `#!` line without it is not Ruby and
 is left out without an error (it still counts as a match for its pattern), and anything else (no shebang, an empty file,
 a byte order mark first) is Ruby, so `Gemfile` and `Rakefile` keep working. A file with an extension is never
-classified by its first line, so a non-Ruby file with an extension that `sources` matches is still an error. Each file is
-scanned once: when a matched path reaches another matched path through a symlink (a linked file or a linked directory,
-also through a chain), only the real path is scanned; a symlink whose target is not matched is scanned under the symlink
-path, so two links to one unmatched target are scanned twice. Whether a file has an extension is decided by its base
+classified by its first line, so a non-Ruby file with an extension that `sources` matches is still an error.
+When a symlink and its real path both match, only the real path is scanned. This also applies to linked directories
+and chains of links. If the real path is not selected, each matching link is scanned under its own name, so two
+links to one unmatched target are scanned twice. Whether a file has an extension is decided by its base
 name (`.tool` has none, `tool.` has one), a symlink is classified by its own name but its target's first line, and
 `ruby` counts when it appears anywhere in the first 1024 bytes of the `#!` line.
 

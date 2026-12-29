@@ -7,14 +7,10 @@ module RuboCop
       # long as no intermediate namespace defines that name; spell it `::Foo` so it
       # cannot be captured later.
       #
-      # Only the outermost segment is flagged. A `Module.nesting` entry owns the segment
-      # directly below it, never the top one, so prefixing the top one can never change
-      # what a path points at. Names owned by an inner entry resolve relatively on
-      # purpose and are left alone -- there the fix is to drop the segment, not to
-      # anchor it.
-      #
-      # Compact declarations are exempt: they put a single entry in `Module.nesting`,
-      # so nothing can shadow the path.
+      # With two or more enclosing declarations, match the first name of a
+      # reference against the segments of the outermost declaration. A compact
+      # declaration alone introduces no lexical parents for the names in its path.
+      # Check for an intended relative lookup before accepting a `::` correction.
       #
       # @example
       #   # bad -- Conversations is looked up in Queues first
@@ -45,7 +41,7 @@ module RuboCop
           return if declaration_identifier?(node)
 
           declarations = node.each_ancestor(:class, :module).to_a
-          return if declarations.size < 2 # compact style cannot shadow
+          return if declarations.size < 2
           return unless outermost_segments(declarations).include?(node.short_name)
 
           add_offense(node, message: format(MSG, name: node.short_name)) do |corrector|

@@ -2,8 +2,8 @@ require_relative 'sources'
 
 module SteepKit
   module Boundaries
-    # The YAML files one `boundaries.yaml_references` entry reads: the same safety checks as sources, no exclusions and
-    # no classification, so every matched file is parsed as YAML once, under its real path when that is matched too.
+    # Apply the source path and symlink checks separately for each YAML entry.
+    # Neither Ruby exclusions nor shebang filtering apply to YAML.
     class YamlSources < Sources
       def initialize(root:, settings:, patterns:)
         super(root:, settings:)
