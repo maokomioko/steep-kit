@@ -68,7 +68,7 @@ RSpec.describe RuboCop::Cop::Core::StepSpacing, :config do
       def event(item)
         attributes = normalize(item)
         attributes['metadata'] = { 'payload' => item }
-        attributes['provider'] = 'parakey'
+        attributes['provider'] = 'acme'
         validate!(attributes)
       end
     RUBY
