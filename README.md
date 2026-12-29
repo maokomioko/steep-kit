@@ -833,6 +833,9 @@ bundle exec rake        # RSpec + RuboCop
 bundle exec rake build  # pkg/steep-kit-<version>.gem
 ```
 
+Pushing a `v<version>` tag publishes that version to RubyGems through the
+[Release workflow](.github/workflows/release.yml).
+
 Reproducible host CPU, RSS, watch, and LSP retention benchmarks live in [bench/README.md](bench/README.md).
 
 ## Acknowledgements
