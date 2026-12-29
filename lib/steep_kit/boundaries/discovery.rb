@@ -4,10 +4,9 @@ require_relative '../paths'
 
 module SteepKit
   module Boundaries
-    # The files a list of patterns names: every match must be a regular file inside the repository root (a pattern that
-    # matches nothing, and a match that cannot be read, are errors), `exclude` is applied, and a path that reaches
-    # another matched path through a symlink, even a symlinked directory, is dropped so each file is read once. Each
-    # problem is reported once, however many calls name the same pattern or path.
+    # Report unmatched patterns and invalid paths once, even across calls.
+    # Drop a link only when its real path is in this selection after exclusions.
+    # Otherwise each link keeps its own name for classification.
     class Discovery
       attr_reader :errors, :matched
 

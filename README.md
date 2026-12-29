@@ -236,7 +236,7 @@ bundle exec steep-kit lint-boundaries                  # check package boundarie
 bundle exec steep-kit --version                        # print version
 ```
 
-- **`steep-kit` (the gate):** runs enabled stages over one shared parse and stops on the first failure:
+- **`steep-kit` (the gate):** stops on the first failed stage. The source checks after `lint-boundaries` share analyses of `signature_paths`:
   1. `rbs-collection` — clears hook `GIT_*` env vars and verifies the [locked collection](#3-generate-locally-verify-in-ci).
   2. `lint-boundaries` — when a [`boundaries:`](#6-package-boundaries-boundaries) section is configured (and `checks.lint_boundaries` is not `false`), checks declared package dependencies, privacy and visibility. It needs no parse of `signature_paths`, so it also runs when every source stage is disabled.
   3. `lint-inline` — reports native inline parser diagnostics plus inline grammar pitfalls (`SingletonClassDef`, `SingletonClassMember`, `ValueClassBlockDef`, and configured `RequiredMethodType` rules).
@@ -593,10 +593,10 @@ only starts with a dot, such as `.tool`, has none; `tool.` has one) and is compa
 The success line counts the files that were left out (`(2 files with a non-Ruby shebang left out)`, only when there are
 some), and `Analysis#left_out` lists them. A package none of whose files is scanned is an error.
 
-Each file is scanned once: when a matched path reaches another matched path through a symlink (a linked file or a linked
-directory, also through a chain), only the real path is scanned; a symlink whose target is not matched is scanned under
-the symlink path, so two links to one unmatched target are scanned twice. A symlink is classified by its own name, but
-its first line is read from its target.
+When a symlink and its real path are both selected, only the real path is scanned. This also applies to linked
+directories and chains of links. If the real path is not selected, each matching link is scanned under its own name,
+so two links to one unmatched target are scanned twice. The link's name determines the extension; its target
+provides the first line.
 
 Wildcards in `sources`, `exclude`, `packages` and `files` never match a file or directory whose name starts with a dot;
 an explicit `.name` segment does. Nothing is left unguarded by that: after the scan every package directory and every

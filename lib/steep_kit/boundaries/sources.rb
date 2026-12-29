@@ -4,10 +4,9 @@ require_relative 'scanned_directories'
 
 module SteepKit
   module Boundaries
-    # The files scanned for constant references, found through `boundaries.sources`. What each matched file is comes
-    # from FileKinds: Ruby and ERB are scanned, an extensionless or extensioned file whose shebang names a foreign
-    # interpreter is left out (and counted), and any other extension is an error, one per extension, so no template
-    # language or data file is skipped by accident.
+    # Ruby and ERB extensions take precedence. For other paths, FileKinds checks the
+    # shebang before treating an extensionless file as Ruby or reporting an unknown
+    # extension. Count skipped foreign scripts separately from errors.
     class Sources
       LABEL = 'boundaries.sources'.freeze
 

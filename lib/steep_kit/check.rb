@@ -11,8 +11,8 @@ require_relative 'signature_kinds'
 require_relative 'source_files'
 
 module SteepKit
-  # Default `steep-kit` gate: runs enabled stages over one shared parse and
-  # stops at the first failure.
+  # Stop at the first failed stage. Boundaries scan their own sources;
+  # the remaining source checks share analyses of signature_paths.
   class Check
     def initialize(config:, stdout: $stdout, stderr: $stderr)
       @config = config

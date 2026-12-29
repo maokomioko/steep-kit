@@ -1,8 +1,8 @@
 require_relative 'boundaries'
 
 module SteepKit
-  # Package boundary gate: every constant a file mentions that another package owns must be a declared dependency,
-  # public, and visible. Exits non-zero on any configuration, manifest, syntax or boundary problem.
+  # Report analysis errors before judging references. Packages declare dependencies;
+  # the host needs no manifest but must still respect privacy and visibility.
   class LintBoundaries
     def initialize(config:, stdout: $stdout, stderr: $stderr)
       @config = config
