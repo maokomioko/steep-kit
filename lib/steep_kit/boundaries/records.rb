@@ -37,13 +37,17 @@ module SteepKit
         fqn.split('::').last
       end
 
+      def shell?
+        @shell
+      end
+
       def ==(other)
-        other.is_a?(self.class) && [fqn, line, written, kind] == [other.fqn, other.line, other.written, other.kind]
+        other.is_a?(self.class) && [fqn, line, written, kind, shell?] == [other.fqn, other.line, other.written, other.kind, other.shell?]
       end
       alias eql? ==
 
       def hash
-        [self.class, fqn, line, written, kind].hash
+        [self.class, fqn, line, written, kind, shell?].hash
       end
     end
 

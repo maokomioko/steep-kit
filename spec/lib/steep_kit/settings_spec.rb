@@ -59,6 +59,7 @@ RSpec.describe SteepKit::Settings do
       expect([ref == SteepKit::Boundaries::ResolvedReference.new(attrs), ref == 'other']).to eq([true, false])
       expect([violation == same_violation, violation == other_violation, violation == 'other']).to eq([true, false, false])
       expect([definition == SteepKit::Boundaries::Definition.new(fqn: 'A', line: 1, written: 1, kind: :class), definition == 'other']).to eq([true, false])
+      expect(definition).not_to eq(SteepKit::Boundaries::Definition.new(fqn: 'A', line: 1, written: 1, kind: :class, shell: true))
     end
 
     it 'preserves value equality for NameReference, FileScan, and Analysis' do
