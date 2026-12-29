@@ -3,7 +3,7 @@
 All notable changes to `steep-kit` are documented here, focusing on what changed and the problems driving each
 release.
 
-## Unreleased
+## 0.3.0 (2026-12-29)
 
 Strict package boundaries without Packwerk.
 
