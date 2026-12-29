@@ -8,13 +8,17 @@ release.
 Strict package boundaries without Packwerk.
 
 - **`steep-kit lint-boundaries` and the `boundaries:` section:** modular monoliths can now enforce declared
-  dependencies, public APIs and `visible_to` visibility from plain `package.yml` files, with no app boot and no
+  dependencies, public APIs, `visible_to` visibility, non-reopening of foreign constants, and public inline-RBS API
+  encapsulation (no private types leaking in public signatures) from plain `package.yml` files, with no app boot and no
   autoload-root list to keep in sync. A Prism scan resolves every constant a file mentions (including superclasses,
-  reopened classes, `class_name:` and `constantize` literals, inferred associations, and ERB templates) to the file that
-  owns it, using what files define. Everything is strict by construction: manifest and graph mistakes, dependency cycles,
-  duplicate owners, unparsable files, source patterns that match no file (a directory does not count), unscanned
-  packages, misspelled `host` entries and unreadable sources are errors, and any violation exits non-zero. Packwerk
-  users: `package.yml` accepts only `dependencies` and `visible_to`, and `package_todo.yml` is not read (see the README).
+  reopened classes, inline RBS `# @rbs`/`#:`/`#[...]` type annotations, `class_name:`/`source_type:`, `constantize` and
+  `const_get`/`const_set` literals, inferred associations including `with_options` and `through:`/`source:`,
+  cross-package `require_relative`/`require`, and ERB templates) to the file that owns it, using what files define.
+  Pure-packs repositories with no host code can set `host: []`. Everything is strict by construction: manifest and graph
+  mistakes, dependency cycles, duplicate owners, unparsable files, source patterns that match no file (a directory does
+  not count), unscanned packages, misspelled `host` entries and unreadable or escaping sources/manifests/inflections are
+  errors, and any violation exits non-zero. Packwerk users: `package.yml` accepts only `dependencies` and `visible_to`,
+  and `package_todo.yml` is not read (see the README).
 - **Gate integration:** `steep-kit` runs the check right after the RBS collection step when `boundaries:` is
   configured; set `checks.lint_boundaries: false` to skip it. `SteepKit::Boundaries.analyze(config)` exposes the
   errors, violations and resolved references for scripts.

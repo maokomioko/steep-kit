@@ -543,7 +543,7 @@ boundaries:
     - Rakefile
   exclude:               # optional: globs removed from sources
     - 'packs/*/{spec,test}/**'
-  host:                  # optional, default [app, lib]: host directories (literal, no globs) whose files own constants
+  host:                  # optional, default [app, lib]: host directories (literal, no globs); set [] for pure-packs repos
     - app
     - lib
   public_path: public    # optional, default "public": a package's public API directory
@@ -553,7 +553,8 @@ boundaries:
 Every `sources` entry must match at least one regular file (a directory match does not count; write `config/**/*.rb`,
 not `config`), so drop `Gemfile`, `Rakefile` or the root globs from the sample if your repository has none. Every
 `host` entry must be an existing directory, except that a default `app` or `lib` may be absent while another entry
-exists. Only files ending in `.erb` go through the ERB skeleton; every other file is parsed as Ruby.
+exists; set `host: []` when a repository has no host-owned directories. Only files ending in `.erb` go through the ERB
+skeleton; every other file is parsed as Ruby.
 
 Each package directory holds a `package.yml`:
 
@@ -566,24 +567,31 @@ visible_to:          # optional; absent = visible to every package and the host,
 ```
 
 **Rules.** A file belongs to the package whose directory prefixes its path (longest prefix wins), otherwise to the
-host. A reference from one package to a constant another package owns must satisfy all of: the owner lists the
-referencing package in `visible_to` (when it has one), the referencing package lists the owner in `dependencies`, and
-the owning file lies under `<package>/<public_path>/`. The host has no manifest and may use any visible package's
-public API; a package may never reference a host-owned constant. Manifest and graph problems (missing manifest, unknown
-key, malformed or duplicate entry, unknown package, `.` or self in `dependencies`, a dependency hidden by `visible_to`,
-dependency cycles), duplicate owners, syntax errors in a scanned file, a `sources` pattern that matches nothing, a
-scanned path that is a broken symlink or leaves the repository, a package none of whose files is scanned and a `host`
-entry that names no existing directory are errors; they are reported together and no references are judged until they
-are fixed. A config only needs `signature_paths` besides `boundaries:` because the shared config requires it.
+host. A cross-package reference to a constant another package owns must satisfy all of: the owner lists the
+referencing package in `visible_to` (when it has one), the referencing package lists the owner in `dependencies`, the
+owning file lies under `<package>/<public_path>/`, and the reference does not reopen or mutate the foreign constant
+(`class`, `module`, constant assignment, `const_set`, `remove_const`). The host has no manifest and may use any
+visible package's public API (without reopening it); a package may never reference a host-owned constant or `require`
+host files. Within a package's `<public_path>/`, public inline RBS signatures (public methods, constructors unless
+`private_class_method :new`, public attributes, public constants, `module-self:`, and `class_methods`) cannot expose
+private types of that package—private methods, `private_constant`, instance variables, and method/block bodies remain
+free to use internal types. Manifest and graph problems (missing manifest, unknown key, malformed or duplicate entry,
+unknown package, `.` or self in `dependencies`, a dependency hidden by `visible_to`, dependency cycles), duplicate
+owners, syntax errors in a scanned file, a `sources` pattern that matches nothing, a scanned path that is a broken
+symlink or leaves the repository, a package none of whose files is scanned and a `host` entry that names no existing
+directory are errors; they are reported together and no references are judged until they are fixed. A config only
+needs `signature_paths` besides `boundaries:` because the shared config requires it.
 
 **Output and exit status.** Errors print as `lint-boundaries: N error(s):` and violations as
 `lint-boundaries: N violation(s):`, each followed by indented lines such as
 `packs/a/models/user.rb:2: Secret is private to packs/b (packs/b/models/secret.rb)` (also `belongs to packs/b, which
-packs/a does not depend on`, `belongs to packs/b, which is not visible to packs/a` and `belongs to the host, which
-packages cannot reference`), on stderr with exit status 1; one reference that breaks several rules prints one line per
-rule. A clean run prints `lint-boundaries: N cross-package references respect the boundaries of M packages` on stdout
-and exits 0. To fix a violation, move the constant under `<package>/<public_path>/`, add the package to `dependencies`,
-add the referencing package to the owner's `visible_to`, or stop referencing the constant.
+packs/a does not depend on`, `belongs to packs/b, which is not visible to packs/a`, `belongs to the host, which
+packages cannot reference`, `belongs to packs/b and cannot be reopened from packs/a`, and `is private to packs/b (...)
+and cannot appear in its public API`), on stderr with exit status 1; one reference that breaks several rules prints one
+line per rule. A clean run prints `lint-boundaries: N cross-package references respect the boundaries of M packages` on
+stdout and exits 0. To fix a violation, move the constant under `<package>/<public_path>/`, add the package to
+`dependencies`, add the referencing package to the owner's `visible_to`, expose a public type in public signatures, or
+stop referencing/reopening the constant.
 
 **Coming from Packwerk.** `package.yml` accepts only `dependencies` and `visible_to`; delete `enforce_dependencies`,
 `enforce_privacy`, `enforce_visibility`, `public_path` and `metadata` (enforcement is always on, and the public
@@ -595,29 +603,37 @@ manifest error. A nested `package.yml` below a package root that no `packages` e
 belong to the enclosing package.
 
 **Ownership.** Only `.rb` files inside a package or a `host` directory own constants (rake tasks and templates never
-do). A file owns the constant it defines whose last name matches the file name (ignoring case and underscores),
-preferring the one whose namespace matches the most directory names. Files outside those (config, bin, scripts, root
-files, ERB) mention constants but never own them, so reopening a gem class in `config/` does not give the host that
-class. The same rule applies inside a host directory or package: a file named after the class it reopens
-(`lib/core_ext/string.rb` with `class String`) owns it, so name such a file differently (`string_ext.rb`). Namespaces
-no file is named after (a bare `module Billing` spread over many files) have no owner and are not references.
+do). A file canonically owns the constant it defines whose last name matches the file name (ignoring case and
+underscores), preferring the one whose namespace matches the most directory names. It also owns non-canonical constant
+writes (`Data.define`, `Struct.new`, `Class.new`, value constants), subclassed classes (`class CustomError <
+StandardError`), and leaf classes or modules nested inside a canonically owned namespace (so private constants or
+helpers added under a public namespace stay private to their defining file). Files outside packages and `host`
+directories (config, bin, scripts, root files, ERB) mention constants but never own them, so reopening a gem class in
+`config/` does not give the host that class; the same applies to bare top-level reopenings (`class String` in
+`lib/core_ext/string_ext.rb`) whose file name does not match the reopened class. A file named after the class it
+reopens (`lib/core_ext/string.rb` with `class String`) still owns it, so name such a file differently (`string_ext.rb`).
+Namespaces no file is named after (a bare `module Billing` spread over many files) have no owner and are not references.
 
-**What counts as a reference.** Constant reads and paths, superclasses, `include` and friends, class and module
-headers and constant-path writes that reopen or define inside another file's constant, `class_name:` string
-literals, `'X::Y'.constantize` and `.safe_constantize` literals, and inferred `belongs_to`/`has_one`/`has_many`/
-`has_and_belongs_to_many` classes (inference needs ActiveSupport in the bundle; meeting an association without it is
-an error, not a silent skip). Names resolve like Ruby's lexical lookup: the full written path at each enclosing scope and then the top level, then
-the path trimmed from the right; a constant defined in the same file in a closer scope is local and never a reference.
-ERB templates are scanned through a position-preserving Ruby skeleton; a tag that never closes is a syntax error, and
-a `class` or constant assignment inside a tag is one too (the skeleton is a method body).
+**What counts as a reference.** Constant reads and paths, superclasses (including `class Foo < Foo` resolving to the
+outer `Foo`), `include` and friends, class and module headers and constant-path writes that reopen or define inside
+another file's constant, `class_name:` and `source_type:` string literals (symbol or string keys),
+`'X::Y'.constantize` / `.safe_constantize` and `ActiveSupport::Inflector.constantize` literals (always resolved from
+top-level `Object`), literal `const_get` / `const_defined?` / `const_set` / `remove_const` / `safe_const_get` calls
+(including on a constant receiver such as `Shop.const_get(:Secret)`), inferred `belongs_to` / `has_one` / `has_many` /
+`has_and_belongs_to_many` classes (including string names, `with_options` blocks, and `source:` on `through:`
+associations; inference needs ActiveSupport in the bundle, and meeting an association without it is an error),
+inline RBS type names (`# @rbs`, `#:`, `#[...]`), and `require_relative` / repo-local `require` calls crossing package
+or host boundaries. Names resolve like Ruby's lexical lookup: at each enclosing scope (innermost to top level), the
+full written path is tried and then trimmed from the right; a constant defined in the same file in a closer scope is
+local and stops lookup before falling through to outer scopes. ERB templates are scanned through a position-preserving
+Ruby skeleton; a tag that never closes is a syntax error, and a `class` or constant assignment directly inside a tag is
+one too (the skeleton is a method body).
 
-**What it cannot see.** Reflection beyond string literals (`const_get`, `send`, interpolated names), constants reached
-only through inheritance or `include` (a reference to `Child::CONST` that Ruby resolves in a parent is attributed to
-`Child`), YAML or other data files, and type names in RBS comments. Associations are inferred from a literal symbol
-name only: string names, macros called on another receiver (`o.has_many` inside a `with_options` block) and
-`polymorphic: true` associations are skipped, and `class_name:` replaces the inference. A `through:` association is
-inferred from its own name and `source:` is not read, so write `class_name:` when the target class differs from the
-name. Nothing is skipped silently except these.
+**What it cannot see.** Dynamic reflection beyond literal names (`send`, interpolated names, runtime variables),
+constants reached only through inheritance or `include` (a reference to `Child::CONST` that Ruby resolves in a parent
+is attributed to `Child`), bare top-level classes with no superclass in a file whose name does not match them, YAML or
+other data files, and `polymorphic: true` associations (unless `source_type:` or `class_name:` names a class). Nothing
+is skipped silently except these.
 
 Programmatic access: `SteepKit::Boundaries.analyze(config)` returns `errors`, `violations` and every resolved
 `references` entry (path, line, constant, kind, from and to package, owner path, public?).
