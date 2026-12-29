@@ -6,13 +6,22 @@ require_relative 'paths'
 
 module SteepKit
   class OutputPlan
-    class StaleError < SteepKit::Error
+    class StaleError < ::SteepKit::Error
       def initialize(changes)
         super(['Generated RBS output is stale:', *changes.summary_lines].join("\n"))
       end
     end
 
-    ChangeSet = Data.define(:changed_paths, :missing_paths, :stale_paths) do
+    class ChangeSet
+      attr_reader :changed_paths, :missing_paths, :stale_paths
+
+      def initialize(changed_paths:, missing_paths:, stale_paths:)
+        @changed_paths = changed_paths
+        @missing_paths = missing_paths
+        @stale_paths = stale_paths
+        freeze
+      end
+
       def write_paths
         (changed_paths + missing_paths).sort.freeze
       end
@@ -68,6 +77,7 @@ module SteepKit
     def write!
       change_set = changes
       change_set.write_paths.each { |path| yield path, @outputs.fetch(path) } if block_given?
+
       @resolved_directories.clear
       change_set.write_paths.each { |path| write_output(path) }
       change_set.stale_paths.each { |path| delete_stale(path) }
@@ -104,8 +114,10 @@ module SteepKit
 
       relative = pathname.cleanpath
       absolute = @root.join(relative).cleanpath
+
       ensure_within_root!(absolute, path)
       ensure_resolved_within_root!(absolute, path)
+
       raise Error, "output path must be under #{repo_relative(@output_root)}: #{path}" unless Paths.within?(absolute, @output_root)
       raise Error, "output path must end in .rbs: #{path}" unless relative.extname == '.rbs'
 

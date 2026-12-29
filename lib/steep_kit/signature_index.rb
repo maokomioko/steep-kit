@@ -46,6 +46,7 @@ module SteepKit
     def initialize(environment)
       sources = [*environment.each_rbs_source, *environment.each_ruby_source]
       @sources = ByPath.new(sources) { |source| source.buffer.name }
+
       @constants = index_declarations(environment.constant_decls)
       @globals = index_declarations(environment.global_decls)
     end

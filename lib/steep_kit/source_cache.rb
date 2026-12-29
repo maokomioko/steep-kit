@@ -67,6 +67,7 @@ module SteepKit
         return super unless Config.steep_settings.compact_completed_typing
 
         previous = ENV.fetch(MODE_ENV, nil)
+
         ENV[MODE_ENV] = 'check'
 
         super
@@ -77,15 +78,17 @@ module SteepKit
 
     def self.install!(stderr: $stderr)
       return unless defined?(::Steep::Services::TypeCheckService) &&
-                    defined?(::Steep::Services::StatsCalculator) &&
-                    defined?(::Steep::Drivers::Check)
+        defined?(::Steep::Services::StatsCalculator) &&
+        defined?(::Steep::Drivers::Check)
 
       patches = [
         [::Steep::Services::TypeCheckService, ServicePatch, %i[typecheck_source source_files], 'compact_completed_typing(service)'],
         [::Steep::Services::StatsCalculator, StatsPatch, %i[calc_stats], 'compact_completed_typing(stats)'],
         [::Steep::Drivers::Check, CheckPatch, %i[with_local_server], 'compact_completed_typing(check)']
       ]
+
       patches.each { |target, patch, required_methods, label| PatchGuard.prepend_if_compatible?(target, patch, required_methods:, label:, stderr:) }
+
       nil
     end
   end

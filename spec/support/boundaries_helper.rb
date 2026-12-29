@@ -67,6 +67,7 @@ module BoundariesHelper
   def package_set(dependencies)
     manifests = dependencies.to_h { |name, list| ["packs/#{name}/package.yml", manifest(list.map { |dependency| "packs/#{dependency}" })] }
     classes = dependencies.keys.to_h { |name| ["packs/#{name}/models/#{name}_base.rb", "class #{name.upcase}Base\nend\n"] }
+
     manifests.merge(classes).merge('app/models/host_base.rb' => "class HostBase\nend\n")
   end
 

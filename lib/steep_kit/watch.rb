@@ -20,9 +20,11 @@ module SteepKit
     def run
       directories = watched_directories
       listener = build_listener(directories)
+
       cycle
       listener.start
       @stdout.puts("watch: watching #{directories.map { |directory| Paths.relative_within(directory, @config.root) }.join(', ')}")
+
       sleep
     rescue Interrupt
       # Ctrl-C is the normal way to stop; exit quietly.
@@ -31,6 +33,7 @@ module SteepKit
     def cycle(changes: nil)
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       summary = @generator.call(changes:)
+
       @stdout.puts("watch: #{@config.projected_root} #{summary} (#{(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(1)}s)")
     rescue Error, SystemCallError => e
       @stderr.puts("watch: #{e.message} (waiting for the next change)")
@@ -40,8 +43,13 @@ module SteepKit
 
     def build_listener(directories)
       require 'listen'
+
       projected = @config.root.join(@config.projected_root)
-      Listen.to(*directories, only: /\.(?:rb|rbs)\z/, latency: LATENCY) do |modified, added, removed|
+      Listen.to(
+        *directories,
+        only: /\.(?:rb|rbs)\z/,
+        latency: LATENCY
+      ) do |modified, added, removed|
         changes = (modified + added + removed).reject { |path| Paths.within?(path, projected) }
         cycle(changes:) unless changes.empty?
       end

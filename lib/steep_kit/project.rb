@@ -32,6 +32,7 @@ module SteepKit
     def descendants_of(base_names)
       bases = base_names.to_set
       matched = bases.dup
+
       loop do
         added = superclasses.select { |name, parent| !matched.include?(name) && matched.include?(parent) }.keys
         break if added.empty?
@@ -64,6 +65,7 @@ module SteepKit
 
     def resolve_superclass(namespace)
       type_name = LiteralInference.constant_type_name(namespace.node.superclass) or return
+
       names = [*type_name.namespace.path, type_name.name].map(&:to_s)
       return names.join('::') if type_name.absolute?
 

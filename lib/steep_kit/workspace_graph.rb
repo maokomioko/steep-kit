@@ -39,6 +39,7 @@ module SteepKit
     def self.build(root)
       root = Pathname(root).realpath
       graph = Rubydex::Graph.configure_for_workspace(root.to_s)
+
       graph.index_all(ruby_files(root))
       graph.resolve
       graph

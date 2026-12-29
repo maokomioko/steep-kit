@@ -33,7 +33,11 @@ module SteepKit
         Passes.instance_defs(declared).filter_map do |member|
           next unless visibilities[member.name] == :public && !defined_singletons.include?(member.name)
 
-          RbsBuilder.method_definition(member.name, kind: :singleton, overloads: delivery_overloads(member))
+          RbsBuilder.method_definition(
+            member.name,
+            kind: :singleton,
+            overloads: delivery_overloads(member)
+          )
         end
       end
 

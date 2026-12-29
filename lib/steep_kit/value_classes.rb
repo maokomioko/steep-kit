@@ -53,6 +53,7 @@ module SteepKit
 
         type = ValueClasses::SUPER_TYPES.fetch(kind)
         location = rbs_location(super_class_expr.location)
+
         RBS::AST::Ruby::Declarations::ClassDecl::SuperClass.new(
           location, rbs_location(inheritance_operator_loc), type.name, type_application(location, type.args)
         )

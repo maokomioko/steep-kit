@@ -47,8 +47,10 @@ module SteepKit
       return usage("#{PROGRAM} generate — write projected RBS files") if help?(argv)
 
       reject_arguments!(argv)
+
       config = Config.load(root: @root)
       @stdout.puts("#{PROGRAM} generate: #{config.projected_root} #{Generate.new(config:).call}")
+
       0
     end
 
@@ -85,6 +87,7 @@ module SteepKit
       return usage("#{PROGRAM} lint-boundaries — check package boundaries (dependencies, privacy, visibility) from `boundaries:`") if help?(argv)
 
       reject_arguments!(argv)
+
       config = Config.load(root: @root)
       raise Error, 'boundaries is not configured in the steep-kit config' unless config.boundaries
 
@@ -124,6 +127,7 @@ module SteepKit
     def error(message)
       prefix = [PROGRAM, @command].compact.join(' ')
       @stderr.puts("#{prefix}: #{message}")
+
       1
     end
   end

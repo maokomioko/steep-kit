@@ -4,7 +4,7 @@ require 'steep_kit/steep'
 RSpec.describe 'steep_kit/steep' do # rubocop:disable RSpec/DescribeClass -- a require entry point, not a class
   it 'loads the Steepfile surface and pins UTF-8 in a locale-less process' do
     script = "require 'steep_kit/steep'; " \
-             "print [Encoding.default_external, defined?(SteepKit::Config), defined?(SteepKit::Steep)].join(' ')"
+      "print [Encoding.default_external, defined?(SteepKit::Config), defined?(SteepKit::Steep)].join(' ')"
     lib = File.expand_path('../../../lib', __dir__)
     output = IO.popen({ 'LANG' => 'C', 'LC_ALL' => 'C' }, [RbConfig.ruby, '-I', lib, '-e', script], &:read)
 

@@ -24,6 +24,7 @@ module SteepKit
         group = project.group_for_inline_source_path(Pathname(path))
         group && group.code_diagnostics_config == ::Steep::Diagnostic::Ruby.silent
       end
+
       params[:inline_paths] = bodies
       params[:signature_paths].concat(signatures)
 

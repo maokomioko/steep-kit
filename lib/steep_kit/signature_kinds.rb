@@ -19,6 +19,7 @@ module SteepKit
     def call
       current_paths = paths
       expanded = current_paths.to_set
+
       @cache.keep_if { |path, _| expanded.include?(path) }
 
       current_paths.each_with_object({}) do |path, kinds|
@@ -62,6 +63,7 @@ module SteepKit
 
       name = declaration.name.with_prefix(namespace)
       qualified = name.relative!.to_s
+
       kinds[qualified] = class_decl ? :class : kinds.fetch(qualified, :module)
       declaration.members.each { |member| collect(member, name.to_namespace, kinds) }
     end

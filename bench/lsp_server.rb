@@ -9,10 +9,12 @@ module SteepKitBenchmark
 
       def capture(role, service)
         @calls ||= Hash.new(0)
+
         ordinal = (@calls[role] += 1)
         return unless ((ordinal - 1) % options.fetch('sample_every')).zero?
 
         GC.start
+
         row = snapshot(role, ordinal, service)
         File.open(options.fetch('sample_path'), 'a') do |file|
           file.flock(File::LOCK_EX)
@@ -42,7 +44,9 @@ module SteepKitBenchmark
 
       def previous_count(environments)
         @previous ||= ObjectSpace::WeakMap.new
+
         count = (@previous.keys - environments).size
+
         environments.each { |environment| @previous[environment] = true }
 
         count

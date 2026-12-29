@@ -9,6 +9,7 @@ RSpec.describe SteepKit::TypeNameResolver do
   def checker_for(environment)
     builder = RBS::DefinitionBuilder.new(env: environment.resolve_type_names)
     factory = Steep::AST::Types::Factory.new(builder:)
+
     Steep::Subtyping::Check.new(builder: Steep::Interface::Builder.new(factory, implicitly_returns_nil: false))
   end
 
@@ -16,6 +17,7 @@ RSpec.describe SteepKit::TypeNameResolver do
     environment = RBS::Environment.from_loader(RBS::EnvironmentLoader.new)
     buffer = RBS::Buffer.new(name: 'example.rbs', content: signature)
     _, directives, declarations = RBS::Parser.parse_signature(buffer)
+
     environment.add_source(RBS::Source::RBS.new(buffer, directives, declarations))
     environment
   end
@@ -23,6 +25,7 @@ RSpec.describe SteepKit::TypeNameResolver do
   def assertion_type(source, checker, context: nil, variables: [])
     buffer = RBS::Buffer.new(name: 'example.rb', content: source)
     location = RBS::Location.new(buffer, 0, source.size)
+
     Steep::AST::Node::TypeAssertion.new(location).rbs_type(context, checker, variables)&.to_s
   end
 

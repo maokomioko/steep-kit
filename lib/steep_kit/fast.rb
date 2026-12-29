@@ -25,6 +25,7 @@ module SteepKit
         return super unless Fast.active?
 
         command_line_patterns.replace(command_line_patterns.flat_map { |pattern| expand_path(project, pattern) })
+
         params = super
         raise InvalidPaths, 'no Ruby bodies selected for checking; use `steep check` for signatures' if params.values_at(:code_paths, :inline_paths).all?(&:empty?)
 
@@ -50,7 +51,9 @@ module SteepKit
 
     def self.with_active
       previous = Thread.current[:steep_kit_fast_active]
+
       Thread.current[:steep_kit_fast_active] = true
+
       yield
     ensure
       Thread.current[:steep_kit_fast_active] = previous
@@ -89,6 +92,7 @@ module SteepKit
         opts.on('-g', '--group=NAME') { |value| options[:group] = value }
         opts.on('-j', '--jobs=COUNT') { |value| options[:jobs] = value }
       end
+
       parser.parse!(remaining)
       [options, remaining]
     rescue OptionParser::ParseError => e

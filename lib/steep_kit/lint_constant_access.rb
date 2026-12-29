@@ -15,9 +15,40 @@ module SteepKit
     SINGLE_KEY_METHODS = %i[[] fetch key? has_key? include? member?].freeze
     MULTI_KEY_METHODS = %i[values_at slice except].freeze
 
-    RecordConstant = Data.define(:fqn, :keys)
-    Reference = Data.define(:path, :line, :column, :record)
-    Violation = Data.define(:path, :line, :fqn, :key, :keys)
+    class RecordConstant
+      attr_reader :fqn, :keys
+
+      def initialize(fqn:, keys:)
+        @fqn = fqn
+        @keys = keys
+        freeze
+      end
+    end
+
+    class Reference
+      attr_reader :path, :line, :column, :record
+
+      def initialize(path:, line:, column:, record:)
+        @path = path
+        @line = line
+        @column = column
+        @record = record
+        freeze
+      end
+    end
+
+    class Violation
+      attr_reader :path, :line, :fqn, :key, :keys
+
+      def initialize(path:, line:, fqn:, key:, keys:)
+        @path = path
+        @line = line
+        @fqn = fqn
+        @key = key
+        @keys = keys
+        freeze
+      end
+    end
 
     def initialize(config:, stdout: $stdout, stderr: $stderr)
       @root = config.root.realpath
@@ -28,6 +59,7 @@ module SteepKit
     def run(analyses)
       records, aliases = scan_constants(analyses)
       violations = records.empty? ? [] : check(records, aliases, analyses)
+
       report(violations)
       violations.empty? ? 0 : 1
     end
@@ -37,6 +69,7 @@ module SteepKit
     def scan_constants(analyses)
       records = {}
       aliases = []
+
       analyses.each do |analysis|
         analysis.constant_decls.each do |decl|
           entry = analysis.constant_table.entry_at(decl.node)
@@ -80,6 +113,7 @@ module SteepKit
     def resolve_target(graph, candidate)
       name = candidate[:name]
       nesting = candidate[:nesting]
+
       if name.start_with?('::') || nesting.empty?
         graph[name.delete_prefix('::')]
       else
@@ -118,6 +152,7 @@ module SteepKit
       found = references.group_by(&:path).flat_map do |path, refs|
         file_violations(path, refs, analyses_by_path[path])
       end
+
       found.sort_by { |violation| [violation.path, violation.line] }
     end
 
@@ -127,6 +162,7 @@ module SteepKit
 
       index = refs.to_h { |ref| [[ref.line, ref.column], ref.record] }
       violations = []
+
       SourceAnalysis.each_node(program) do |node|
         violations.concat(call_violations(path, index, node)) if node.is_a?(Prism::CallNode)
       end
@@ -147,7 +183,13 @@ module SteepKit
       return [] if record.nil?
 
       keys.reject { |key| record.keys.include?(key) }.map do |key|
-        Violation.new(path:, line: call.location.start_line, fqn: record.fqn, key:, keys: record.keys)
+        Violation.new(
+          path:,
+          line: call.location.start_line,
+          fqn: record.fqn,
+          key:,
+          keys: record.keys
+        )
       end
     end
 
@@ -168,6 +210,7 @@ module SteepKit
                  when Prism::ConstantPathNode then receiver.name_loc
                  when Prism::ConstantReadNode then receiver.location
                  end
+
       index[[location.start_line, location.start_column]] if location
     end
 
@@ -179,7 +222,7 @@ module SteepKit
         violations.each do |violation|
           @stderr.puts(
             "  #{violation.path}:#{violation.line}: :#{violation.key} is not a key of " \
-            "#{violation.fqn} (keys: #{violation.keys.sort.join(', ')})"
+              "#{violation.fqn} (keys: #{violation.keys.sort.join(', ')})"
           )
         end
       end

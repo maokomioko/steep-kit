@@ -11,7 +11,9 @@ module SteepKit
     NESTED_CLASS_ALLOWED_KEYS = %i[for name superclass include extend].freeze
     NESTED_CLASS_REQUIRED_KEYS = %i[for name].freeze
 
-    ClassMethodRule = Data.define(:mixin, :extension) do
+    class ClassMethodRule
+      attr_reader :mixin, :extension
+
       def self.parse(entry)
         case entry
         when String
@@ -25,7 +27,12 @@ module SteepKit
       end
 
       def self.parse_mapping(entry)
-        Conventions.validate_entry_keys!('mixins.class_methods', entry, required: %i[include extend], allowed: %i[include extend])
+        Conventions.validate_entry_keys!(
+          'mixins.class_methods',
+          entry,
+          required: %i[include extend],
+          allowed: %i[include extend]
+        )
 
         new(
           mixin: Conventions.absolute_name('mixins.class_methods include', entry[:include]),
@@ -33,12 +40,35 @@ module SteepKit
         )
       end
       private_class_method :parse_mapping
+
+      def initialize(mixin:, extension:)
+        @mixin = mixin
+        @extension = extension
+        freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && mixin == other.mixin && extension == other.extension
+      end
+      alias eql? ==
+
+      def hash
+        [mixin, extension].hash
+      end
     end
 
-    AliasRule = Data.define(:on, :alias_name, :target_name, :require_typed) do
+    class AliasRule
+      attr_reader :on, :alias_name, :target_name, :require_typed
+
       def self.parse(entry)
         normalized = Conventions.normalize_target_key('mixins.aliases', entry)
-        Conventions.validate_entry_keys!('mixins.aliases', normalized, required: ALIAS_REQUIRED_KEYS, allowed: ALIAS_ALLOWED_KEYS)
+        Conventions.validate_entry_keys!(
+          'mixins.aliases',
+          normalized,
+          required: ALIAS_REQUIRED_KEYS,
+          allowed: ALIAS_ALLOWED_KEYS
+        )
+
         require_typed = normalized.fetch(:require_typed, false)
         raise Error, 'mixins.aliases require_typed must be a boolean' unless [true, false].include?(require_typed)
 
@@ -49,12 +79,36 @@ module SteepKit
           require_typed:
         )
       end
+
+      def initialize(on:, alias_name:, target_name:, require_typed:)
+        @on = on
+        @alias_name = alias_name
+        @target_name = target_name
+        @require_typed = require_typed
+        freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && [on, alias_name, target_name, require_typed] == [other.on, other.alias_name, other.target_name, other.require_typed]
+      end
+      alias eql? ==
+
+      def hash
+        [on, alias_name, target_name, require_typed].hash
+      end
     end
 
-    NestedClassRule = Data.define(:on, :name, :superclass, :includes, :extends) do
+    class NestedClassRule
+      attr_reader :on, :name, :superclass, :includes, :extends
+
       def self.parse(entry)
         normalized = Conventions.normalize_target_key('mixins.nested_classes', entry)
-        Conventions.validate_entry_keys!('mixins.nested_classes', normalized, required: NESTED_CLASS_REQUIRED_KEYS, allowed: NESTED_CLASS_ALLOWED_KEYS)
+        Conventions.validate_entry_keys!(
+          'mixins.nested_classes',
+          normalized,
+          required: NESTED_CLASS_REQUIRED_KEYS,
+          allowed: NESTED_CLASS_ALLOWED_KEYS
+        )
 
         new(
           on: Conventions.absolute_name('mixins.nested_classes for', normalized[:for]),
@@ -72,6 +126,24 @@ module SteepKit
         value.map { |name| Conventions.absolute_name("mixins.nested_classes #{key}", name) }.uniq.freeze
       end
       private_class_method :parse_modules
+
+      def initialize(on:, name:, superclass:, includes:, extends:)
+        @on = on
+        @name = name
+        @superclass = superclass
+        @includes = includes
+        @extends = extends
+        freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && [on, name, superclass, includes, extends] == [other.on, other.name, other.superclass, other.includes, other.extends]
+      end
+      alias eql? ==
+
+      def hash
+        [on, name, superclass, includes, extends].hash
+      end
     end
 
     attr_reader :class_methods, :aliases, :nested_classes, :superclasses
@@ -146,7 +218,11 @@ module SteepKit
       {
         class_methods: parse_list('mixins.class_methods', mixins[:class_methods], ClassMethodRule),
         aliases: parse_list('mixins.aliases', mixins[:aliases], AliasRule),
-        nested_classes: parse_list('mixins.nested_classes', mixins[:nested_classes], NestedClassRule)
+        nested_classes: parse_list(
+          'mixins.nested_classes',
+          mixins[:nested_classes],
+          NestedClassRule
+        )
       }
     end
 

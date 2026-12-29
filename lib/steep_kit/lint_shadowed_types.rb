@@ -8,7 +8,26 @@ module SteepKit
   # name exists (e.g. bare `String` inside `module Core` when `Core::String`
   # exists, or `Ai` inside `module Avo` when `Avo::Ai` exists).
   class LintShadowedTypes
-    Finding = Data.define(:path, :line, :written, :resolved)
+    class Finding
+      attr_reader :path, :line, :written, :resolved
+
+      def initialize(path:, line:, written:, resolved:)
+        @path = path
+        @line = line
+        @written = written
+        @resolved = resolved
+        freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && [path, line, written, resolved] == [other.path, other.line, other.written, other.resolved]
+      end
+      alias eql? ==
+
+      def hash
+        [path, line, written, resolved].hash
+      end
+    end
 
     def self.core_type_names
       @core_type_names ||= begin
@@ -131,6 +150,7 @@ module SteepKit
       known = known_names(analyses)
       scanner = Scanner.new(known:, top_level: top_level_names(known))
       findings = analyses.flat_map { |analysis| scanner.scan(analysis) }
+
       report(findings)
       findings.empty? ? 0 : 1
     end
@@ -150,6 +170,7 @@ module SteepKit
 
     def add_with_parents(names, name)
       names << name
+
       parts = name.split('::')
       (1...parts.size).each { |size| names << parts.first(size).join('::') }
     end

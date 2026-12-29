@@ -19,7 +19,11 @@ module SteepKit
         analysis.prism_namespaces.filter_map do |namespace|
           next unless namespace.node.is_a?(Prism::ClassNode) && current_classes.include?(SourceAnalysis.qualified_name(namespace.segments))
 
-          members = attribute_members(analysis, namespace, project.inline_members_at(namespace.segments))
+          members = attribute_members(
+            analysis,
+            namespace,
+            project.inline_members_at(namespace.segments)
+          )
           Contribution.new(segments: namespace.segments, members:) unless members.empty?
         end
       end
@@ -47,12 +51,14 @@ module SteepKit
         arguments = call.arguments&.arguments || []
         names = arguments.grep(Prism::SymbolNode).map(&:unescaped)
         type = attribute_type(call, arguments, annotations)
+
         names.flat_map { |name| accessors_for(name, type, defined_instance, defined_singleton) }
       end
 
       def accessors_for(name, type, defined_instance, defined_singleton)
         members = []
         writer = :"#{name}="
+
         members << method_def(name, :singleton, "() -> #{type}") unless defined_singleton.include?(name.to_sym)
         members << method_def(writer, :singleton, "(#{type} value) -> #{type}") unless defined_singleton.include?(writer)
         members << method_def(name, :instance, "() -> #{type}") unless defined_instance.include?(name.to_sym)
@@ -61,7 +67,11 @@ module SteepKit
       end
 
       def method_def(name, kind, signature)
-        RbsBuilder.method_definition(name, kind:, overloads: RbsBuilder.overloads([RbsBuilder.method_type(signature)]))
+        RbsBuilder.method_definition(
+          name,
+          kind:,
+          overloads: RbsBuilder.overloads([RbsBuilder.method_type(signature)])
+        )
       end
 
       def attribute_type(call, arguments, annotations)
@@ -73,6 +83,7 @@ module SteepKit
 
       def default_type(arguments)
         kw = arguments.find { |arg| arg.is_a?(Prism::KeywordHashNode) } or return
+
         assoc = kw.elements.find { |el| el.is_a?(Prism::AssocNode) && el.key.is_a?(Prism::SymbolNode) && el.key.unescaped == 'default' }
         return unless assoc
 

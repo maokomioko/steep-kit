@@ -88,6 +88,7 @@ RSpec.describe SteepKit::RbsRailsScratch do
   def build_model(name, abstract: false, table: true)
     columns = { 'cities' => column.new(:string, true) }
     model = Object.new
+
     model.define_singleton_method(:name) { name }
     model.define_singleton_method(:attribute_types) { {} }
     model.define_singleton_method(:columns_hash) { columns }

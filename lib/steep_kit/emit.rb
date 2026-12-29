@@ -57,15 +57,30 @@ module SteepKit
 
       def convert_class(decl)
         super_class = decl.super_class && RbsBuilder.superclass_ref(decl.super_class.type_name, decl.super_class.type_args)
-        RbsBuilder.class_decl(decl.class_name, convert_members(decl), super_class:, type_params: decl.type_params)
+        RbsBuilder.class_decl(
+          decl.class_name,
+          convert_members(decl),
+          super_class:,
+          type_params: decl.type_params
+        )
       end
 
       def convert_module(decl)
-        RbsBuilder.module_decl(decl.module_name, convert_members(decl), type_params: decl.type_params, self_types: decl.self_types)
+        RbsBuilder.module_decl(
+          decl.module_name,
+          convert_members(decl),
+          type_params: decl.type_params,
+          self_types: decl.self_types
+        )
       end
 
       def convert_constant(decl)
-        RBS::AST::Declarations::Constant.new(name: decl.constant_name, type: decl.type, location: nil, comment: nil)
+        RBS::AST::Declarations::Constant.new(
+          name: decl.constant_name,
+          type: decl.type,
+          location: nil,
+          comment: nil
+        )
       end
 
       def convert_alias_decl(decl)
@@ -74,7 +89,14 @@ module SteepKit
                 else
                   RBS::AST::Declarations::ModuleAlias
                 end
-        klass.new(new_name: decl.new_name, old_name: decl.old_name, location: nil, comment: nil, annotations: [])
+
+        klass.new(
+          new_name: decl.new_name,
+          old_name: decl.old_name,
+          location: nil,
+          comment: nil,
+          annotations: []
+        )
       end
 
       def convert_members(namespace_decl)
@@ -83,6 +105,7 @@ module SteepKit
         super_name = namespace_decl.is_a?(RBS::AST::Ruby::Declarations::ClassDecl) ? namespace_decl.super_class&.type_name : nil
         inferred = MixinInference.inferred_members(namespace_decl.members, super_name)
         nested = MixinInference.matching_nested_classes(namespace_decl.members, super_name).map { |rule| MixinInference.nested_class_decl(rule) }
+
         members + inferred + nested
       end
 
@@ -93,7 +116,12 @@ module SteepKit
         when RBS::AST::Ruby::Members::MixinMember then [convert_mixin(member)]
         when RBS::AST::Ruby::Members::AttributeMember then convert_attribute(member)
         when RBS::AST::Ruby::Members::InstanceVariableMember
-          [RBS::AST::Members::InstanceVariable.new(name: member.name, type: member.type, location: nil, comment: nil)]
+          [RBS::AST::Members::InstanceVariable.new(
+            name: member.name,
+            type: member.type,
+            location: nil,
+            comment: nil
+          )]
         else []
         end
       end
@@ -104,19 +132,31 @@ module SteepKit
         overloads = member.overloads.map do |overload|
           RBS::AST::Members::MethodDefinition::Overload.new(method_type: overload.method_type.update(location: nil), annotations: overload.annotations)
         end
+
         [RBS::AST::Members::MethodDefinition.new(
-          name: member.name, kind: member.kind, overloads:, annotations: [], location: nil, comment: nil,
-          overloading: member.overloading?, visibility: nil
+          name: member.name,
+          kind: member.kind,
+          overloads:,
+          annotations: [],
+          location: nil,
+          comment: nil,
+          overloading: member.overloading?,
+          visibility: nil
         )]
       end
 
       def convert_mixin(member)
-        RbsBuilder.mixin(MIXIN_CLASSES.fetch(member.class), member.module_name, args: member.type_args)
+        RbsBuilder.mixin(
+          MIXIN_CLASSES.fetch(member.class),
+          member.module_name,
+          args: member.type_args
+        )
       end
 
       def convert_attribute(member)
         klass = ATTR_CLASSES.fetch(member.class)
         type = member.type || RBS::Types::Bases::Any.new(location: nil)
+
         member.names.map { |name| RbsBuilder.attribute(klass, name, type) }
       end
     end
@@ -132,6 +172,7 @@ module SteepKit
       options = parse_options(argv)
       target = resolve_output_path(options[:out])
       content = render(include_private: options[:include_private], exclude_path: target)
+
       options[:check] ? check_file(target, content) : write_file(target, content)
     end
 
@@ -142,10 +183,15 @@ module SteepKit
 
     def render(include_private: false, exclude_path: nil, analyses: nil, signature_kinds: nil)
       analyses ||= SourceFiles.new(root: @root, exclude: @config.exclude_patterns).analyses(@config.signature_paths)
-      kinds = signature_kinds || SignatureKinds.new(root: @root, projected_root: @config.projected_root, exclude: [exclude_path].compact).call
+      kinds = signature_kinds || SignatureKinds.new(
+        root: @root,
+        projected_root: @config.projected_root,
+        exclude: [exclude_path].compact
+      ).call
       project = Project.new(analyses, signature_kinds: kinds)
       declarations = merge_declarations(analyses, project, include_private:)
       content = "#{HEADER}#{RbsBuilder.write(declarations)}"
+
       RBS::Parser.parse_signature(content)
       content
     rescue RBS::ParsingError => e
@@ -158,6 +204,7 @@ module SteepKit
       converter = Converter.new(include_private:)
       passes = Passes.enabled(@config.projections)
       merger = SignatureMerger.new(kinds: project.kinds)
+
       analyses.each do |analysis|
         merger.absorb(converter.convert(analysis.inline.declarations))
         absorb_passes(merger, passes, analysis, project)
@@ -167,18 +214,26 @@ module SteepKit
 
     def absorb_passes(merger, passes, analysis, project)
       passes.flat_map { |pass| pass.call(analysis, project) }.each do |contribution|
-        merger.absorb([RbsBuilder.nest(contribution.segments, contribution.members, super_class: contribution.super_class)])
+        merger.absorb(
+          [RbsBuilder.nest(
+            contribution.segments,
+            contribution.members,
+            super_class: contribution.super_class
+          )]
+        )
       end
     end
 
     def parse_options(argv)
       options = { out: nil, check: false, include_private: false }
       remaining = argv.dup
+
       OptionParser.new do |opts|
         opts.on('-o', '--out=PATH') { |value| options[:out] = value }
         opts.on('--check') { options[:check] = true }
         opts.on('--include-private') { options[:include_private] = true }
       end.parse!(remaining)
+
       raise Error, "invalid argument: #{remaining.join(' ')}" if remaining.any?
 
       options

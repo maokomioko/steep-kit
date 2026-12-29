@@ -6,8 +6,8 @@ Gem::Specification.new do |spec|
   spec.authors = ['Mike Eirih']
   spec.summary = 'Inline RBS projection, lint, performance, and runtime tooling for Steep'
   spec.description = 'Companion toolkit for Ruby applications and gems typed with inline RBS and checked by Steep: ' \
-                     'projects runtime metaprogramming, infers literal and mixin contracts, lints annotations and ' \
-                     'record-constant keys, optimizes Steep execution, and supports optional rbs_rails and runtime verification.'
+    'projects runtime metaprogramming, infers literal and mixin contracts, lints annotations and ' \
+    'record-constant keys, optimizes Steep execution, and supports optional rbs_rails and runtime verification.'
   spec.homepage = 'https://github.com/maokomioko/steep-kit'
   spec.license = 'MIT'
   spec.required_ruby_version = '>= 3.3'

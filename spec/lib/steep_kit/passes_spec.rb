@@ -132,7 +132,9 @@ RSpec.describe SteepKit::Passes do
       expect(rbs).not_to include('def custom=')
 
       split = rendered(run_pass(described_class.new, custom_writer_source.sub(/\n  def custom=.*?end\n/m, "\n"),
-                                'app/settings/custom.rb' => "class Settings\n  def custom=(value)\n  end\nend\n").first)
+                                'app/settings/custom.rb' => "class Settings\n  def custom=(value)\n  end\nend\n"
+      ).first
+                      )
       expect(split).to include('def custom: () -> ::String?')
       expect(split).not_to include('def custom=')
     end
@@ -199,7 +201,8 @@ RSpec.describe SteepKit::Passes do
 
     it 'leaves out an alias whose new name a reopening in another file defines' do
       contributions = run_pass(described_class.new, "class Foo\n  alias display name\nend\n",
-                               'app/foo/display.rb' => "class Foo\n  # @rbs () -> ::String\n  def display = ''\nend\n")
+                               'app/foo/display.rb' => "class Foo\n  # @rbs () -> ::String\n  def display = ''\nend\n"
+      )
 
       expect(contributions).to be_empty
     end

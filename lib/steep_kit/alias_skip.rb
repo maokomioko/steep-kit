@@ -32,7 +32,6 @@ module SteepKit
 
     def class_body_statement?(node)
       scope = current_module or return false
-
       ValueClasses.statements(scope.node).any? { |statement| statement.equal?(node) }
     end
   end

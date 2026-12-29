@@ -13,6 +13,7 @@ module SteepKit
 
       current = :public
       visibilities = {}
+
       ValueClasses.statements(node).each do |statement|
         current = apply_statement(statement, current, visibilities)
       end

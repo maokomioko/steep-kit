@@ -20,6 +20,7 @@ RSpec.describe SteepKit::SignatureIndex do
   def add_signature(environment, path, content)
     buffer = RBS::Buffer.new(name: Pathname(path), content:)
     _, directives, declarations = RBS::Parser.parse_signature(buffer)
+
     environment.add_source(RBS::Source::RBS.new(buffer, directives, declarations))
   end
 
@@ -27,6 +28,7 @@ RSpec.describe SteepKit::SignatureIndex do
     buffer = RBS::Buffer.new(name: Pathname(path), content:)
     prism = Prism.parse(content)
     parsed = RBS::InlineParser.parse(buffer, prism)
+
     environment.add_source(RBS::Source::Ruby.new(buffer, prism, parsed.declarations, parsed.diagnostics))
   end
 

@@ -18,7 +18,12 @@ module SteepKit
       target_name = enclosing_module_name
       return super unless target_name
 
-      current_module.members << RBS::AST::Ruby::Members::ExtendMember.new(buffer, node, target_name, nil)
+      current_module.members << RBS::AST::Ruby::Members::ExtendMember.new(
+        buffer,
+        node,
+        target_name,
+        nil
+      )
     end
 
     private
@@ -33,6 +38,7 @@ module SteepKit
     def enclosing_module_name
       namespace = RBS::Namespace.root
       type_name = nil
+
       module_nesting.each do |decl|
         name = decl.is_a?(RBS::AST::Ruby::Declarations::ClassDecl) ? decl.class_name : decl.module_name
         type_name = name.with_prefix(namespace)

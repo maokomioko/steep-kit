@@ -13,10 +13,14 @@ module SteepKit
   # cannot see. Contributions are merged per namespace and written as
   # reopenings under the configured projected root.
   module Passes
-    # :members holds RBS AST member nodes (Data#members is not used on this type).
-    Contribution = Data.define(:segments, :members, :super_class) do # rubocop:disable Lint/DataDefineOverride
+    class Contribution
+      attr_reader :segments, :members, :super_class
+
       def initialize(segments:, members:, super_class: nil)
-        super
+        @segments = segments
+        @members = members
+        @super_class = super_class
+        freeze
       end
     end
 
@@ -68,6 +72,7 @@ module SteepKit
       def accessors(calls, declared)
         defined = Passes.instance_def_names(declared)
         predicate = !MixinInference.included?(declared, 'AttrJson::Model')
+
         calls.flat_map { |call, inherited| accessor_members(call, inherited:, predicate:) }.reject { |member| defined.include?(member.name) }
       end
 
@@ -104,6 +109,7 @@ module SteepKit
       def first_block_param(block)
         params = block.parameters
         required = params.is_a?(Prism::BlockParametersNode) && params.parameters&.requireds&.first
+
         required.name if required.is_a?(Prism::RequiredParameterNode)
       end
 
@@ -117,6 +123,7 @@ module SteepKit
           accessor_def(name_node.unescaped, "() -> #{reader}"),
           accessor_def("#{name_node.unescaped}=", "(#{writer} value) -> #{writer}")
         ]
+
         members << accessor_def("#{name_node.unescaped}?", '() -> bool') if predicate && boolean?(type_node)
         members
       end
@@ -133,13 +140,18 @@ module SteepKit
           defaulted = options.key?(:default) ? options[:default] : true
           return [defaulted ? array_type : "#{array_type}?", "#{array_type}?"]
         end
+
         return %w[untyped untyped] if type == 'untyped'
 
         [options[:default] ? type : "#{type}?", "#{type}?"]
       end
 
       def accessor_def(name, method_type)
-        B.method_definition(name, kind: :instance, overloads: B.overloads([B.method_type(method_type)]))
+        B.method_definition(
+          name,
+          kind: :instance,
+          overloads: B.overloads([B.method_type(method_type)])
+        )
       end
 
       def keyword_options(nodes)
@@ -187,7 +199,13 @@ module SteepKit
             kind = ValueClasses.assignment_kind(statement) or next
 
             segments = namespace.segments + [SourceAnalysis::Segment.new(name: statement.name.to_s, kind: :class)]
-            contribution(analysis, project, segments, statement.value, super_class: ValueClasses::SUPERCLASSES.fetch(kind))
+            contribution(
+              analysis,
+              project,
+              segments,
+              statement.value,
+              super_class: ValueClasses::SUPERCLASSES.fetch(kind)
+            )
           end
           [*assigned, inherited_contribution(analysis, project, namespace)].compact
         end
@@ -205,7 +223,14 @@ module SteepKit
       def contribution(analysis, project, segments, expression, super_class:)
         call = LiteralInference.unwrap_freeze(expression)
         scope = segments[0...-1].map(&:name)
-        members = value_class_members(analysis, call, ValueClasses.kind(call), scope, project.inline_members_at(segments))
+        members = value_class_members(
+          analysis,
+          call,
+          ValueClasses.kind(call),
+          scope,
+          project.inline_members_at(segments)
+        )
+
         Contribution.new(segments:, members:, super_class:)
       end
 
@@ -244,6 +269,7 @@ module SteepKit
       def initialize_method_type(declared)
         definition = Passes.instance_defs(declared).find { |member| member.name == :initialize && !member.method_type.empty? }
         method_type = definition&.overloads&.first&.method_type
+
         method_type unless method_type.nil? || method_type.type.is_a?(RBS::Types::UntypedFunction)
       end
 
@@ -263,8 +289,10 @@ module SteepKit
 
       def splatted_names(analysis, expression, scope)
         type_name = LiteralInference.constant_type_name(expression) or return []
+
         names = [*type_name.namespace.path, type_name.name].map(&:to_s)
         value = analysis.constant_table.value_node_for(names, type_name.absolute? ? [] : scope) or return []
+
         value = LiteralInference.unwrap_freeze(value)
         return [] unless value.is_a?(Prism::ArrayNode) && value.elements.all?(Prism::SymbolNode)
 

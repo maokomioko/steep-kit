@@ -21,6 +21,7 @@ RSpec.describe SteepKit::RbsRailsPostprocess do
   def run_pass(rbs, model: build_model('Example'), **options)
     result = described_class.new(model, **options).call(rbs)
     rerun = described_class.new(model, **options).call(result.rbs)
+
     [result, rerun]
   end
 
@@ -128,7 +129,8 @@ RSpec.describe SteepKit::RbsRailsPostprocess do
     it 'replaces union #rbs_type once and fails loudly on malformed accessor lines' do
       union = Class.new { def rbs_type = '::String | ::Symbol' }.new
       result, rerun = run_pass("class ::Kinded\n  def kind: () -> ::String?\n  def kind=: (::String?) -> ::String?\nend\n",
-                               model: build_model('Kinded', { 'kind' => union }))
+                               model: build_model('Kinded', { 'kind' => union })
+                              )
       expect(result.rbs).to include("%a{pure}\n  def kind: () -> (::String | ::Symbol)?")
       expect(rerun.rewritten).to eq(0)
 

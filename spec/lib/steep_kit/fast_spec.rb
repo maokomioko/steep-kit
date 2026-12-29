@@ -55,6 +55,7 @@ RSpec.describe SteepKit::Fast do
     def run_fast(*args)
       lib = File.expand_path('../../../lib', __dir__)
       exe = File.expand_path('../../../exe/steep-kit', __dir__)
+
       Open3.capture3(RbConfig.ruby, '-I', lib, exe, 'fast', '-j', '1', *args, chdir: root)
     end
 

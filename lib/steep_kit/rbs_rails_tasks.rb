@@ -17,6 +17,10 @@ namespace :rbs_rails do
   task regen: %i[install_hooks environment] do
     config = SteepKit::Config.locate(root: Rails.root) ? SteepKit::Config.load(root: Rails.root) : nil
     settings = config ? config.rbs_rails : SteepKit::Settings::RbsRails.default
-    SteepKit::RbsRailsScratch.new(root: Rails.root, only: SteepKit::RbsRailsRegen.only_models(ENV), settings:).call
+    SteepKit::RbsRailsScratch.new(
+      root: Rails.root,
+      only: SteepKit::RbsRailsRegen.only_models(ENV),
+      settings:
+    ).call
   end
 end

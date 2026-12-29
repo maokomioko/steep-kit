@@ -6,12 +6,14 @@ RSpec.describe SteepKit::MixinInference do
   def definition_in(environment, type_name: 'Create', singleton: false)
     builder = RBS::DefinitionBuilder.new(env: environment)
     name = RBS::TypeName.parse("::#{type_name}")
+
     singleton ? builder.build_singleton(name) : builder.build_instance(name)
   end
 
   def environment_for(source, extra_rbs: nil, incremental: false)
     ruby = ruby_source(source)
     environment = RBS::Environment.from_loader(RBS::EnvironmentLoader.new)
+
     environment.add_source(rbs_source(base_signatures))
     environment.add_source(rbs_source(extra_rbs)) if extra_rbs
     environment = environment.resolve_type_names if incremental
@@ -22,6 +24,7 @@ RSpec.describe SteepKit::MixinInference do
   def updated_environment(before, after)
     ruby = ruby_source(after)
     environment = environment_for(before).unload(['example.rb'])
+
     environment.add_source(ruby)
     environment.resolve_type_names(only: Set.new(ruby.declarations).compare_by_identity)
   end
@@ -42,6 +45,7 @@ RSpec.describe SteepKit::MixinInference do
   def rbs_source(content)
     buffer = RBS::Buffer.new(name: 'mixins.rbs', content:)
     _, directives, declarations = RBS::Parser.parse_signature(buffer)
+
     RBS::Source::RBS.new(buffer, directives, declarations)
   end
 

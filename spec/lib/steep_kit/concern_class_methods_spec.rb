@@ -73,6 +73,7 @@ RSpec.describe SteepKit::ConcernClassMethods do
     lib = File.expand_path('../../../lib', __dir__)
     command = [RbConfig.ruby, '-I', lib, Gem.bin_path('steep', 'steep'), 'check', '--no-daemon', '-j', '1']
     files = { 'Steepfile' => steepfile, 'app/store.rb' => source, 'sig/as.rbs' => "module ActiveSupport\n  module Concern\n  end\nend\n" }
+
     with_fixture(files) { |root| Open3.capture3(*command, chdir: root) }
   end
 
@@ -80,6 +81,7 @@ RSpec.describe SteepKit::ConcernClassMethods do
     buffer = RBS::Buffer.new(name: 'base.rb', content: source)
     inline = RBS::InlineParser.parse(buffer, Prism.parse(source))
     env = RBS::Environment.from_loader(RBS::EnvironmentLoader.new)
+
     env.add_source(RBS::Source::Ruby.new(inline.buffer, inline.prism_result, inline.declarations, inline.diagnostics))
     [inline, env.resolve_type_names]
   end

@@ -126,7 +126,14 @@ module SteepKit
     # Compact paths stay compact: nesting would change how RBS resolves relative names.
     def nest(segments, members, super_class: nil)
       *parents, (leaf_name, leaf_kind) = segments.slice_after(&:kind).map { |run| [run.map(&:name).join('::'), run.last.kind] }
-      parents.reverse.reduce(namespace_decl(leaf_name, leaf_kind, members, super_class:)) do |declaration, (name, kind)|
+      parents.reverse.reduce(
+        namespace_decl(
+          leaf_name,
+          leaf_kind,
+          members,
+          super_class:
+        )
+      ) do |declaration, (name, kind)|
         namespace_decl(name, kind, [declaration])
       end
     end

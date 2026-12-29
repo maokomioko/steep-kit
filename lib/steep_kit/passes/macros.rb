@@ -44,12 +44,14 @@ module SteepKit
         defined = defined_method_keys(declared)
         seen_macros = Set.new
         members = calls.flat_map { |call| members_for_call(call, qualified, seen_macros) }
+
         members.reject { |member| defined_conflict?(member, defined) }
       end
 
       def members_for_call(call, qualified, seen_macros)
         rule = @rules.fetch(call.name)
         rendered = []
+
         rendered.concat(parse_templates(rule.declarations, qualified:)) if seen_macros.add?(call.name)
         symbol_arguments(call).each do |name|
           rendered.concat(parse_templates(rule.per_symbol_arg, name:, qualified:))
@@ -69,6 +71,7 @@ module SteepKit
           name ? expanded.gsub('{{name}}', name) : expanded
         end
         _, _, declarations = RBS::Parser.parse_signature("class MacroHost\n  #{lines.join("\n  ")}\nend\n")
+
         declarations.first.members
       end
 
