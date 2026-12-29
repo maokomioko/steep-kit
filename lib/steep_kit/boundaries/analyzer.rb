@@ -21,18 +21,39 @@ module SteepKit
       end
 
       def call
-        manifests = Manifests.new(root: @root, settings: @settings)
-        packages = manifests.call
+        packages = load_packages
+        files = load_files
         associations = Associations.new(root: @root, inflections: @settings.inflections)
-        sources = Sources.new(root: @root, settings: @settings)
-        files = sources.files
         scans = scan(files, associations, packages)
         index = Index.new(scans:, packages:, host: @settings.host)
-        @errors.unshift(*manifests.errors).push(*sources.errors, *index.errors, *associations.errors, *inflection_errors, *coverage_errors(packages, files))
+
+        @errors.concat(
+          index.errors,
+          associations.errors,
+          inflection_errors,
+          coverage_errors(packages, files)
+        )
+
         build(packages, files, scans, index)
       end
 
       private
+
+      def load_packages
+        manifests = Manifests.new(root: @root, settings: @settings)
+        packages = manifests.call
+
+        @errors.concat(manifests.errors)
+        packages
+      end
+
+      def load_files
+        sources = Sources.new(root: @root, settings: @settings)
+        files = sources.files
+
+        @errors.concat(sources.errors)
+        files
+      end
 
       # Compact headers are anchored on names other files define, so files that needed one are scanned again until
       # no new name appears; the result then does not depend on the order of the files.
@@ -43,6 +64,7 @@ module SteepKit
           @errors.concat(errors)
           found[path] = scan if scan
         end
+
         converge(scanner, scans)
         converge(scanner, scans) if scanner.seed_unanchored?(scans)
         scans
@@ -64,6 +86,7 @@ module SteepKit
         owned = files.to_set { |path| packages.owner(path) }
         missing = packages.names.reject { |name| owned.include?(name) }
         empty = files.empty? ? ['boundaries.sources matched no files'] : []
+
         empty + missing.map { |name| "package #{name} has no scanned files; check boundaries.sources" } + host_errors
       end
 
@@ -92,30 +115,44 @@ module SteepKit
       def build(packages, files, scans, index)
         references = @errors.empty? ? resolve(scans, packages, index) : []
         judge = Judge.new(packages)
-        violations = references.flat_map { |reference| judge.call(reference) }.uniq { |v| [v.path, v.line, v.constant, v.reason] }
+        violations = references.flat_map { |reference| judge.call(reference) }.uniq(&:dedupe_key)
+
         Analysis.new(
-          errors: @errors.freeze, violations: violations.freeze, references: references.freeze,
-          packages:, files:
+          errors: @errors.freeze,
+          violations: violations.freeze,
+          references: references.freeze,
+          packages:,
+          files:
         )
       end
 
       def resolve(scans, packages, index)
         @packages = packages
+
         resolver = Resolver.new(index)
         scans.each_value.flat_map { |scan| file_references(scan, resolver) }
       end
 
       def file_references(scan, resolver)
         found = name_references(scan, resolver) + reopened_references(scan, resolver) + require_references(scan)
+
         found.uniq!
-        found.sort_by! { |reference| [reference.line, reference.constant, reference.kind.to_s] }
+        found.sort_by!(&:sort_key)
         found
       end
 
       def name_references(scan, resolver)
         scan.references.filter_map do |reference|
           target = resolver.resolve(reference, scan.path)
-          resolved(scan.path, reference.line, reference.kind, target, api_signature: reference.api_signature) if target
+          next unless target
+
+          resolved(
+            scan.path,
+            reference.line,
+            reference.kind,
+            target,
+            api_signature: reference.api_signature
+          )
         end
       end
 
@@ -128,7 +165,7 @@ module SteepKit
       def require_references(scan)
         scan.requires.filter_map do |req|
           target = resolve_require_path(scan.path, req)
-          resolved(scan.path, req.line, :require, [target, target]) if target
+          resolved(scan.path, req[:line], :require, [target, target]) if target
         end
       end
 
@@ -138,24 +175,28 @@ module SteepKit
 
         candidate = existing_repo_file(clean)
         return nil unless candidate
-        return candidate if req.kind == :require_relative
+        return candidate if req[:kind] == :require_relative
 
         candidate if @packages.owner(candidate) != HOST || @settings.host.any? { |dir| Paths.within?(candidate, dir) }
       end
 
       def clean_require_target(path, req)
-        if req.kind == :require_relative
-          clean = Pathname(path).dirname.join(req.target).cleanpath.to_s
-        else
-          return nil if req.target.start_with?(File::SEPARATOR, '.') || req.target.split(File::SEPARATOR).include?('..')
+        target = req[:target]
 
-          clean = Pathname(req.target).cleanpath.to_s
+        if req[:kind] == :require_relative
+          clean = Pathname(path).dirname.join(target).cleanpath.to_s
+        else
+          return nil if target.start_with?(File::SEPARATOR, '.') || target.split(File::SEPARATOR).include?('..')
+
+          clean = Pathname(target).cleanpath.to_s
         end
+
         clean unless clean == '.' || clean == '..' || clean.start_with?("..#{File::SEPARATOR}", File::SEPARATOR)
       end
 
       def existing_repo_file(clean)
         candidates = clean.end_with?('.rb') ? [clean] : [clean, "#{clean}.rb"]
+
         candidates.find do |candidate|
           full = @root.join(candidate)
           full.file? && Paths.within?(full.realpath, @real_root)
@@ -166,9 +207,19 @@ module SteepKit
 
       def resolved(path, line, kind, target, api_signature: false)
         fqn, owner = target
+
         ResolvedReference.new(
-          path:, line:, constant: fqn, kind:, from: @packages.owner(path), to: @packages.owner(owner),
-          owner_path: owner, public_api: @packages.public?(owner), api_signature:
+          {
+            path:,
+            line:,
+            constant: fqn,
+            kind:,
+            from: @packages.owner(path),
+            to: @packages.owner(owner),
+            owner_path: owner,
+            public_api: @packages.public?(owner),
+            api_signature:
+          }
         )
       end
     end

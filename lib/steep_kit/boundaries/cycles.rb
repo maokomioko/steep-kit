@@ -37,12 +37,14 @@ module SteepKit
 
       def pop_component(node)
         component = []
+
         loop do
           popped = @stack.pop
           @on_stack.delete(popped)
           component << popped
           break if popped == node
         end
+
         component
       end
 
@@ -51,6 +53,7 @@ module SteepKit
         members = component.to_set
         paths = { start => [start] }
         queue = [start]
+
         until queue.empty?
           node = queue.shift
           closing = step(node, start, members, paths, queue)
@@ -66,6 +69,7 @@ module SteepKit
           paths[next_node] = paths[node] + [next_node]
           queue << next_node
         end
+
         nil
       end
     end

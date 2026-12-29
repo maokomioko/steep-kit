@@ -11,7 +11,7 @@ module SteepKit
         return false unless node.name == :with_options && association_receiver?(node.receiver) && node.block.is_a?(Prism::BlockNode)
 
         node.arguments&.accept(self)
-        @option_frames.push([block_param_name(node.block), effective_options(node)])
+        @option_frames.push(receiver: block_param_name(node.block), options: effective_options(node))
         node.block.body&.accept(self)
         @option_frames.pop
         true
@@ -41,12 +41,13 @@ module SteepKit
       def association_receiver?(receiver)
         return true if receiver.nil? || receiver.is_a?(Prism::SelfNode)
 
-        receiver.is_a?(Prism::LocalVariableReadNode) && @option_frames.any? { |name, _| name == receiver.name }
+        receiver.is_a?(Prism::LocalVariableReadNode) && @option_frames.any? { |frame| frame[:receiver] == receiver.name }
       end
 
       def effective_options(node)
-        receiver_name = node.receiver.is_a?(Prism::LocalVariableReadNode) ? node.receiver.name : nil
-        inherited = @option_frames.select { |name, _| name == receiver_name }.flat_map(&:last)
+        receiver = node.receiver.is_a?(Prism::LocalVariableReadNode) ? node.receiver.name : nil
+        inherited = @option_frames.select { |frame| frame[:receiver] == receiver }.flat_map { |frame| frame[:options] }
+
         inherited + hash_options(node)
       end
 

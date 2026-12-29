@@ -6,21 +6,27 @@ module SteepKit
     DEFAULT_BOUNDARIES_HOST = %w[app lib].freeze
 
     # Parsed `boundaries:` section. `Config#boundaries` is nil when it is absent.
-    Boundaries = Data.define(:packages, :sources, :exclude, :host, :public_path, :inflections) do
+    class Boundaries
+      KEYS = %i[packages sources exclude host public_path inflections].freeze
+
+      attr_reader(*KEYS)
+
       def self.parse(raw)
         return nil if raw.nil?
         raise Error, 'boundaries must be a mapping' unless raw.is_a?(Hash)
 
-        unknown = raw.keys - members
+        unknown = raw.keys - KEYS
         raise Error, "boundaries has unknown keys: #{unknown.join(', ')}" if unknown.any?
 
         new(
-          packages: patterns(raw, :packages, required: true),
-          sources: patterns(raw, :sources, required: true),
-          exclude: patterns(raw, :exclude, required: false),
-          host: patterns(raw, :host, required: false, default: DEFAULT_BOUNDARIES_HOST),
-          public_path: single(raw, :public_path, 'public'),
-          inflections: single(raw, :inflections, nil)
+          {
+            packages: patterns(raw, :packages, required: true),
+            sources: patterns(raw, :sources, required: true),
+            exclude: patterns(raw, :exclude, required: false),
+            host: patterns(raw, :host, required: false, default: DEFAULT_BOUNDARIES_HOST),
+            public_path: single(raw, :public_path, 'public'),
+            inflections: single(raw, :inflections, nil)
+          }
         )
       end
 
@@ -50,6 +56,16 @@ module SteepKit
         clean.freeze
       end
       private_class_method :patterns, :single, :relative
+
+      def initialize(attributes)
+        @packages = attributes.fetch(:packages)
+        @sources = attributes.fetch(:sources)
+        @exclude = attributes.fetch(:exclude)
+        @host = attributes.fetch(:host)
+        @public_path = attributes.fetch(:public_path)
+        @inflections = attributes.fetch(:inflections)
+        freeze
+      end
     end
   end
 end

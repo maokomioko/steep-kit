@@ -6,12 +6,6 @@ module SteepKit
     module RbsComments
       extend self
 
-      AnnotationRef = Data.define(:names, :absolute, :line, :offset, :ivar) do
-        def ivar?
-          ivar
-        end
-      end
-
       def extract(path, source, comments)
         return [] if comments.empty? || !source.valid_encoding?
         return [] unless source.include?('@rbs') || source.include?('#:') || source.include?('#[')
@@ -24,19 +18,23 @@ module SteepKit
 
       def references_in(buffer, block)
         found = []
+
         if block.trailing?
           collect_trailing(buffer, block, found)
         else
           block.each_paragraph([]) { |annotation| collect_annotation(annotation, block, found) }
         end
+
         found
       end
 
       def collect_trailing(buffer, block, found)
         annotation = block.trailing_annotation([])
+
         if annotation.is_a?(RBS::AST::Ruby::CommentBlock::AnnotationSyntaxError) && block.comments.size > 1
           first = RBS::AST::Ruby::CommentBlock.new(buffer, [block.comments.first])
           collect_annotation(first.trailing_annotation([]), first, found)
+
           rest = RBS::AST::Ruby::CommentBlock.new(buffer, block.comments.drop(1))
           rest.each_paragraph([]) { |item| collect_annotation(item, rest, found) }
         elsif annotation
@@ -50,8 +48,15 @@ module SteepKit
         line = annotation.location.start_line
         offset = comment_offset(block, line)
         ivar = annotation.is_a?(RBS::AST::Ruby::Annotations::InstanceVariableAnnotation)
+
         annotation.map_type_name do |name|
-          collect_name(name, line, offset, ivar, found)
+          collect_name(
+            name,
+            line,
+            offset,
+            ivar,
+            found
+          )
           name
         end
         collect_type_params(annotation, line, offset, found)
@@ -63,10 +68,17 @@ module SteepKit
                        when RBS::AST::Ruby::Annotations::ColonMethodTypeAnnotation then [annotation.method_type]
                        else return
                        end
+
         method_types.each do |method_type|
           method_type.type_params.each do |param|
             param.upper_bound_type&.map_type_name do |name|
-              collect_name(name, line, offset, false, found)
+              collect_name(
+                name,
+                line,
+                offset,
+                false,
+                found
+              )
               name
             end
           end
@@ -78,7 +90,7 @@ module SteepKit
         return unless segments
 
         segments, absolute = normalize(segments, name.absolute?)
-        found << AnnotationRef.new(names: segments.freeze, absolute:, line:, offset:, ivar:)
+        found << { names: segments.freeze, absolute:, line:, offset:, ivar: }
       end
 
       def segments_for(name)
@@ -92,6 +104,7 @@ module SteepKit
       def normalize(segments, absolute)
         skip = 0
         skip += 1 while segments[skip] == 'Object' && skip < segments.size - 1
+
         skip.zero? ? [segments, absolute] : [segments.drop(skip), true]
       end
 

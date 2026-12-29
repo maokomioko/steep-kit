@@ -3,17 +3,78 @@ module SteepKit
     HOST = '.'.freeze
 
     # A constant a file defines: its fully qualified name, the line, written segment count, and definition kind.
-    Definition = Data.define(:fqn, :line, :written, :kind)
+    class Definition
+      attr_reader :fqn, :line, :written, :kind
+
+      def initialize(fqn:, line:, written:, kind:)
+        @fqn = fqn
+        @line = line
+        @written = written
+        @kind = kind
+        freeze
+      end
+
+      def singleton?
+        fqn.include?('#<')
+      end
+
+      def ownable?
+        kind != :constant_update && !singleton?
+      end
+
+      def leaf_name
+        fqn.split('::').last
+      end
+    end
 
     # A constant name a file mentions, with the lexical scopes (innermost first) it appears in.
-    NameReference = Data.define(:kind, :names, :absolute, :scopes, :line, :exclude, :api_signature)
+    class NameReference
+      ATTRIBUTES = %i[kind names absolute scopes line exclude api_signature].freeze
 
-    # A literal require / require_relative target in a file.
-    FileReference = Data.define(:kind, :target, :line)
+      attr_reader(*ATTRIBUTES)
 
-    FileScan = Data.define(:path, :definitions, :references, :requires)
+      def initialize(attributes)
+        @kind = attributes.fetch(:kind)
+        @names = attributes.fetch(:names)
+        @absolute = attributes.fetch(:absolute)
+        @scopes = attributes.fetch(:scopes)
+        @line = attributes.fetch(:line)
+        @exclude = attributes[:exclude]
+        @api_signature = attributes.fetch(:api_signature, false)
+        freeze
+      end
+    end
 
-    ResolvedReference = Data.define(:path, :line, :constant, :kind, :from, :to, :owner_path, :public_api, :api_signature) do
+    class FileScan
+      attr_reader :path, :definitions, :references, :requires
+
+      def initialize(path:, definitions:, references:, requires:)
+        @path = path
+        @definitions = definitions
+        @references = references
+        @requires = requires
+        freeze
+      end
+    end
+
+    class ResolvedReference
+      ATTRIBUTES = %i[path line constant kind from to owner_path public_api api_signature].freeze
+
+      attr_reader(*ATTRIBUTES)
+
+      def initialize(attributes)
+        @path = attributes.fetch(:path)
+        @line = attributes.fetch(:line)
+        @constant = attributes.fetch(:constant)
+        @kind = attributes.fetch(:kind)
+        @from = attributes.fetch(:from)
+        @to = attributes.fetch(:to)
+        @owner_path = attributes.fetch(:owner_path)
+        @public_api = attributes.fetch(:public_api)
+        @api_signature = attributes.fetch(:api_signature, false)
+        freeze
+      end
+
       def cross_package?
         from != to
       end
@@ -21,11 +82,54 @@ module SteepKit
       def public?
         public_api
       end
+
+      def reopening?
+        kind == :definition
+      end
+
+      def sort_key
+        [line, constant, kind.to_s]
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && identity == other.identity
+      end
+      alias eql? ==
+
+      def hash
+        identity.hash
+      end
+
+      protected
+
+      def identity
+        [path, line, constant, kind, from, to, owner_path, public_api, api_signature]
+      end
     end
 
-    Violation = Data.define(:path, :line, :constant, :kind, :reason, :from, :to, :owner_path) do
+    class Violation
+      attr_reader :reason
+
+      def initialize(reference:, reason:)
+        @reference = reference
+        @reason = reason
+        freeze
+      end
+
+      def path = @reference.path
+      def line = @reference.line
+      def constant = @reference.constant
+      def kind = @reference.kind
+      def from = @reference.from
+      def to = @reference.to
+      def owner_path = @reference.owner_path
+
       def message
         "#{path}:#{line}: #{constant} #{detail}"
+      end
+
+      def dedupe_key
+        [path, line, constant, reason]
       end
 
       private

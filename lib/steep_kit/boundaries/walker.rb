@@ -35,27 +35,41 @@ module SteepKit
       end
 
       def attach_rbs(rbs_refs)
-        rbs_refs.each do |ref, api_signature|
-          scopes = scope_at(ref.line, ref.offset)
-          @references << NameReference.new(kind: :rbs, names: ref.names, absolute: ref.absolute, scopes:, line: ref.line, exclude: nil, api_signature:)
+        rbs_refs.each do |ref|
+          scopes = scope_at(ref[:line], ref[:offset])
+
+          @references << NameReference.new(
+            {
+              kind: :rbs,
+              names: ref[:names],
+              absolute: ref[:absolute],
+              scopes:,
+              line: ref[:line],
+              api_signature: ref[:api_signature]
+            }
+          )
         end
       end
 
       def visit_class_node(node)
         segments, absolute = path_of(node.constant_path)
+
         unless segments
           node.superclass&.accept(self)
           node.constant_path.accept(self)
           return node.body&.accept(self)
         end
 
-        fqn, anchored = define(segments, absolute, node.constant_path, node.superclass ? :subclass : :class)
+        kind = node.superclass ? :subclass : :class
+        fqn, anchored = define(segments, absolute, node.constant_path, kind)
+
         with_excluded(fqn) { node.superclass.accept(self) } if node.superclass
         enter_scope(fqn, anchored, node, node.superclass || node.constant_path)
       end
 
       def visit_module_node(node)
         segments, absolute = path_of(node.constant_path)
+
         unless segments
           node.constant_path.accept(self)
           return node.body&.accept(self)
@@ -125,18 +139,25 @@ module SteepKit
       def record_scope_range(node, header)
         return unless node.end_keyword_loc
 
-        @scope_ranges << [header.location.end_line - @line_offset, node.body&.location&.start_offset, node.end_keyword_loc.start_offset, @lexical]
+        @scope_ranges << {
+          header_end_line: header.location.end_line - @line_offset,
+          body_start: node.body&.location&.start_offset,
+          end_offset: node.end_keyword_loc.start_offset,
+          lexical: @lexical
+        }
       end
 
       def scope_at(line, offset)
-        match = @scope_ranges.reverse_each.find do |header_end_line, body_start, end_offset, _|
-          offset < end_offset && (line > header_end_line || (body_start && offset >= body_start))
+        match = @scope_ranges.reverse_each.find do |range|
+          offset < range[:end_offset] && (line > range[:header_end_line] || (range[:body_start] && offset >= range[:body_start]))
         end
-        match ? match[3] : EMPTY_SCOPES
+
+        match ? match[:lexical] : EMPTY_SCOPES
       end
 
       def define_path(target, kind)
         segments, absolute = path_of(target)
+
         if segments
           fqn, _, fresh = define(segments, absolute, target, kind)
           return [fqn, fresh]
@@ -149,9 +170,12 @@ module SteepKit
       def define(segments, absolute, node, kind)
         segments, absolute = normalize(segments, absolute)
         fqn, anchored = qualify(segments, absolute)
+        fresh = !@defined.include?(fqn)
+
+        @defined.add(fqn)
         @definitions << Definition.new(fqn:, line: line_of(node), written: segments.size, kind:)
-        fresh = !@defined.add?(fqn).nil?
         record_known(fqn) if anchored
+
         [fqn, anchored, fresh]
       end
 
@@ -162,6 +186,7 @@ module SteepKit
         return ["#{@scopes.last}::#{path}", @anchored.last] if segments.one?
 
         @deferred = true
+
         index = @scopes.rindex { |candidate| @known.include?("#{candidate}::#{segments.first}") }
         index ? ["#{@scopes[index]}::#{path}", @anchored[index]] : [path, false]
       end
@@ -173,12 +198,24 @@ module SteepKit
 
       def reference(kind, segments, absolute, node)
         segments, absolute = normalize(segments, absolute)
-        @references << NameReference.new(kind:, names: segments.freeze, absolute:, scopes: @lexical, line: line_of(node), exclude: @excluded_fqn, api_signature: false)
+
+        @references << NameReference.new(
+          {
+            kind:,
+            names: segments.freeze,
+            absolute:,
+            scopes: @lexical,
+            line: line_of(node),
+            exclude: @excluded_fqn
+          }
+        )
       end
 
       def with_excluded(fqn)
         previous = @excluded_fqn
+
         @excluded_fqn = fqn
+
         yield
       ensure
         @excluded_fqn = previous
@@ -187,16 +224,19 @@ module SteepKit
       def normalize(segments, absolute)
         skip = 0
         skip += 1 while segments[skip] == 'Object' && skip < segments.size - 1
+
         skip.zero? ? [segments, absolute] : [segments.drop(skip), true]
       end
 
       # [segments, absolute] for a path made only of constants, nil when a part is dynamic.
       def path_of(node)
         segments = []
+
         while node.is_a?(Prism::ConstantPathNode) || node.is_a?(Prism::ConstantPathTargetNode)
           segments.unshift(node.name.to_s)
           node = node.parent
         end
+
         return [segments, true] if node.nil?
 
         [[node.name.to_s, *segments], false] if node.is_a?(Prism::ConstantReadNode)

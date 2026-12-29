@@ -1,7 +1,6 @@
 require 'prism'
 require_relative 'association_references'
 require_relative 'associations'
-require_relative 'records'
 
 module SteepKit
   module Boundaries
@@ -33,6 +32,7 @@ module SteepKit
           value = literal_string(node.value)
           string_reference(value, node.value, absolute: false) if value
         end
+
         super
       end
 
@@ -54,7 +54,7 @@ module SteepKit
         return unless self_or_bare?(node)
 
         target = literal_string(first_arg(node))
-        @requires << FileReference.new(kind: node.name, target:, line: line_of(node)) if target && !target.empty?
+        @requires << { kind: node.name, target:, line: line_of(node) } if target && !target.empty?
       end
 
       def constantized(node)
@@ -90,7 +90,10 @@ module SteepKit
       end
 
       def string_reference(value, node, absolute:, kind: :string)
-        reference(kind, value.delete_prefix('::').split('::'), absolute || value.start_with?('::'), node) if value.match?(CLASS_NAME)
+        return unless value.match?(CLASS_NAME)
+
+        segments = value.delete_prefix('::').split('::')
+        reference(kind, segments, absolute || value.start_with?('::'), node)
       end
 
       def option?(node, name)

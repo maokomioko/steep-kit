@@ -1,6 +1,15 @@
 plugins:
   - rubocop-rspec
 
+require:
+  - ./rubocop/cop/core/absolute_constant_base.rb
+  - ./rubocop/cop/core/guard_clause_spacing.rb
+  - ./rubocop/cop/core/local_assignment_spacing.rb
+  - ./rubocop/cop/core/long_call.rb
+  - ./rubocop/cop/core/step_spacing.rb
+  - ./rubocop/cop/core/two_line_method_body.rb
+  - ./rubocop/cop/core/value_class.rb
+
 AllCops:
   NewCops: enable
   SuggestExtensions: false
@@ -10,70 +19,113 @@ AllCops:
     - vendor/**/*
     - tmp/**/*
 
+Core/AbsoluteConstantBase:
+  Description: >-
+    Inside a nested namespace, require a leading :: on a constant path whose first
+    segment repeats an enclosing segment, so it cannot be captured by a lexical parent.
+  Enabled: true
+Core/GuardClauseSpacing:
+  Description: >-
+    A guard clause takes a blank line above it, unless it follows another guard clause or an assignment.
+  Enabled: true
+Core/LocalAssignmentSpacing:
+  Description: >-
+    A run of local assignments is set apart by a blank line from the statements around it. A statement that uses
+    them stays right under them when it is a guard clause or the run is a single one-line assignment.
+  Enabled: true
+Core/LongCall:
+  Description: >-
+    A parenthesized call with at least MinArguments arguments, on a line past MaxLineLength, puts one argument
+    per line and the closing parenthesis on its own line.
+  Enabled: true
+  MaxLineLength: 100
+  MinArguments: 3
+  Include:
+    - lib/**/*.rb
+Core/StepSpacing:
+  Description: >-
+    A step is a run of local assignments and the statements under it that use them. The first statement that uses
+    none of them starts a new step after a blank line.
+  Enabled: true
+Core/TwoLineMethodBody:
+  Description: >-
+    A method of two one-line statements keeps them together, without a blank line. A guard, `super` or an
+    instance variable assignment keeps its blank line.
+  Enabled: true
+Core/ValueClass:
+  Description: >-
+    A value is a hash, a method on the record that owns the data, or a plain class when it has behaviour of its
+    own; Data.define is not used.
+  Enabled: true
+
+Layout/FirstArrayElementIndentation:
+  EnforcedStyle: consistent
+Layout/FirstMethodArgumentLineBreak:
+  Enabled: true
+  Include:
+    - lib/**/*.rb
 Layout/LeadingCommentSpace:
   AllowRBSInlineAnnotation: true
-
+Layout/LineEndStringConcatenationIndentation:
+  EnforcedStyle: indented
 Layout/LineLength:
   Max: 180
-
+  AllowRBSInlineAnnotation: true
+  AllowedPatterns:
+    - '\A\s*# @rbs\b'
+Layout/MultilineMethodArgumentLineBreaks:
+  Enabled: true
+  Include:
+    - lib/**/*.rb
+Layout/MultilineMethodCallBraceLayout:
+  EnforcedStyle: new_line
 Layout/MultilineMethodCallIndentation:
+  EnforcedStyle: indented
+Layout/MultilineOperationIndentation:
   EnforcedStyle: indented
 
 Metrics/AbcSize:
   Max: 20
   CountRepeatedAttributes: false
-
 Metrics/BlockLength:
   Exclude:
     - spec/**/*_spec.rb
-
 Metrics/ClassLength:
   Max: 200
-  CountAsOne:
-    - array
-    - hash
-
+  CountAsOne: [array, hash, heredoc, method_call]
 Metrics/CyclomaticComplexity:
   Max: 15
-
+  Exclude:
+    - rubocop/**/*.rb
 Metrics/MethodLength:
   Max: 15
-  CountAsOne:
-    - array
-    - hash
-    - heredoc
-
+  CountAsOne: [array, hash, heredoc, method_call]
 Metrics/ModuleLength:
-  CountAsOne:
-    - array
-    - hash
-
+  CountAsOne: [array, hash]
 Metrics/PerceivedComplexity:
   Max: 15
+  Exclude:
+    - rubocop/**/*.rb
 
 RSpec/ExampleLength:
   Max: 10
-  CountAsOne:
-    - array
-    - hash
-
+  CountAsOne: [array, hash, heredoc, method_call]
+  Exclude:
+    - spec/rubocop/**/*
 RSpec/MultipleExpectations:
   Enabled: false
-
 RSpec/MultipleMemoizedHelpers:
   Enabled: false
 
 Style/Documentation:
   Enabled: false
-
 Style/FrozenStringLiteralComment:
   Enabled: false
-
 Style/Lambda:
   EnforcedStyle: literal
-
 Style/ModuleFunction:
   EnforcedStyle: extend_self
-
 Style/SafeNavigationChainLength:
   Enabled: false
+Style/StringLiterals:
+  EnforcedStyle: single_quotes

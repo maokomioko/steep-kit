@@ -14,19 +14,21 @@ module SteepKit
       # [fqn, owner_path] or nil when unresolved (gem, stdlib, local, dynamic).
       def resolve(reference, path)
         local = @index.defined_in(path)
-        return unwrap(resolve_in_scope(nil, reference.names, reference.exclude, local)) if reference.absolute
+        return unwrap(resolve_in_scope(nil, reference, local)) if reference.absolute
 
         reference.scopes.each do |scope|
-          found = resolve_in_scope(scope, reference.names, reference.exclude, local)
+          found = resolve_in_scope(scope, reference, local)
           return found unless found == :miss
         end
-        unwrap(resolve_in_scope(nil, reference.names, reference.exclude, local))
+
+        unwrap(resolve_in_scope(nil, reference, local))
       end
 
       # Owners in other files of the namespaces a header or constant-path write reopens or defines inside.
       def reopenings(definition, path)
+        return EMPTY if definition.singleton?
+
         fqn = definition.fqn
-        return EMPTY if fqn.include?('#<')
 
         if definition.written == 1
           owner = @owners[fqn]
@@ -34,6 +36,7 @@ module SteepKit
         end
 
         parts = fqn.split('::')
+
         ((parts.size - definition.written + 1)..parts.size).filter_map do |size|
           candidate = parts.first(size).join('::')
           owner = @owners[candidate]
@@ -43,7 +46,10 @@ module SteepKit
 
       private
 
-      def resolve_in_scope(scope, segments, exclude, local)
+      def resolve_in_scope(scope, reference, local)
+        segments = reference.names
+        exclude = reference.exclude
+
         segments.size.downto(1) do |length|
           fqn = qualify(scope, segments, length)
           next if fqn == exclude
@@ -52,6 +58,7 @@ module SteepKit
           return [fqn, owner] if owner
           return nil if local&.include?(fqn)
         end
+
         :miss
       end
 

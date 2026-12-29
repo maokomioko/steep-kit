@@ -20,6 +20,7 @@ module SteepKit
       def files
         real_root = @root.realpath.to_s
         matches = @settings.sources.flat_map { |pattern| expand(pattern) }
+
         matches.uniq.sort.select { |path| scannable?(path, real_root) }.freeze
       end
 
@@ -30,7 +31,9 @@ module SteepKit
           clean = clean_match(match)
           clean unless File.directory?(File.join(@root_str, clean))
         end
+
         @errors << "boundaries.sources #{pattern} matches no file (fix or remove the pattern)" if matches.empty?
+
         matches
       end
 

@@ -16,6 +16,8 @@ module SteepKit
         @host = host
         @owners = {}
         @defined_in_file = {}
+        @prefix_owner = {}
+        @wrapped_namespaces = Set.new
         @errors = []
         build
       end
@@ -27,80 +29,82 @@ module SteepKit
       private
 
       def build
-        prefix_owner = {}
-        wrapped_namespaces = Set.new
-        canonical = collect_canonical(prefix_owner, wrapped_namespaces)
-        canonical.each { |fqn, paths| claim(fqn, paths.uniq) }
-        canonical_owners = @owners.keys.to_set
-        secondary = collect_secondary(canonical_owners, prefix_owner, wrapped_namespaces)
-        secondary.each { |fqn, paths| claim(fqn, paths.uniq) }
+        collect_canonical.each { |fqn, paths| claim(fqn, paths.uniq) }
+        @canonical_owners = @owners.keys.to_set
+        collect_secondary.each { |fqn, paths| claim(fqn, paths.uniq) }
       end
 
-      def collect_canonical(prefix_owner, wrapped_namespaces)
+      def collect_canonical
         claims = Hash.new { |hash, fqn| hash[fqn] = [] }
+
         @scans.each_value do |scan|
-          record_file_definitions(scan, prefix_owner, wrapped_namespaces)
+          record_file_definitions(scan)
           next unless owning?(scan.path)
 
           chosen = canonical_definition(scan)
           claims[chosen.fqn] << scan.path if chosen
         end
+
         claims
       end
 
-      def record_file_definitions(scan, prefix_owner, wrapped_namespaces)
+      def record_file_definitions(scan)
         defined = Set.new
+
         scan.definitions.each do |definition|
           defined.add(definition.fqn)
-          record_prefixes(definition, scan.path, prefix_owner, wrapped_namespaces)
+          record_prefixes(definition, scan.path)
         end
+
         @defined_in_file[scan.path] = defined unless defined.empty?
       end
 
-      def record_prefixes(definition, path, prefix_owner, wrapped_namespaces)
+      def record_prefixes(definition, path)
         fqn = definition.fqn
         return unless fqn.include?('::')
 
         namespace_child = NAMESPACE_KINDS.include?(definition.kind)
+
         each_proper_prefix(fqn) do |prefix|
-          prefix_owner[prefix] = prefix_owner.key?(prefix) && prefix_owner[prefix] != path ? :multiple : path
-          wrapped_namespaces.add(prefix) if namespace_child
+          @prefix_owner[prefix] = @prefix_owner.key?(prefix) && @prefix_owner[prefix] != path ? :multiple : path
+          @wrapped_namespaces.add(prefix) if namespace_child
         end
       end
 
-      def collect_secondary(canonical_owners, prefix_owner, wrapped_namespaces)
+      def collect_secondary
         claims = Hash.new { |hash, fqn| hash[fqn] = [] }
+
         @scans.each_value do |scan|
           next unless owning?(scan.path)
 
           scan.definitions.each do |definition|
-            next unless secondary_ownable?(definition, scan.path, canonical_owners, prefix_owner, wrapped_namespaces)
-
-            claims[definition.fqn] << scan.path
+            claims[definition.fqn] << scan.path if secondary_ownable?(definition, scan.path)
           end
         end
+
         claims
       end
 
-      def secondary_ownable?(definition, path, canonical_owners, prefix_owner, wrapped_namespaces)
+      def secondary_ownable?(definition, path)
         fqn = definition.fqn
-        return false if @owners.key?(fqn) || !ownable_definition?(definition)
+        return false if @owners.key?(fqn) || !definition.ownable?
         return true if SECONDARY_KINDS.include?(definition.kind)
-        return false unless owned_ancestor?(fqn, canonical_owners)
-        return false if prefix_owner[fqn] && prefix_owner[fqn] != path
+        return false unless owned_ancestor?(fqn)
+        return false if @prefix_owner[fqn] && @prefix_owner[fqn] != path
 
-        !(definition.kind == :module && wrapped_namespaces.include?(fqn))
+        !(definition.kind == :module && @wrapped_namespaces.include?(fqn))
       end
 
-      def owned_ancestor?(fqn, canonical_owners)
+      def owned_ancestor?(fqn)
         return false unless fqn.include?('::')
 
-        each_proper_prefix(fqn) { |prefix| return true if canonical_owners.include?(prefix) }
+        each_proper_prefix(fqn) { |prefix| return true if @canonical_owners.include?(prefix) }
         false
       end
 
       def each_proper_prefix(fqn)
         pos = 0
+
         while (idx = fqn.index('::', pos))
           yield fqn.byteslice(0, idx)
           pos = idx + 2
@@ -123,12 +127,9 @@ module SteepKit
       def canonical_definition(scan)
         base = squash(File.basename(scan.path, '.*'))
         directories = File.dirname(scan.path).split(File::SEPARATOR).reverse.map { |name| squash(name) }
-        candidates = scan.definitions.select { |definition| ownable_definition?(definition) && squash(definition.fqn.split('::').last) == base }
-        candidates.min_by.with_index { |definition, order| rank(definition.fqn, directories, order) }
-      end
+        candidates = scan.definitions.select { |definition| definition.ownable? && squash(definition.leaf_name) == base }
 
-      def ownable_definition?(definition)
-        definition.kind != :constant_update && !definition.fqn.include?('#<')
+        candidates.min_by.with_index { |definition, order| rank(definition.fqn, directories, order) }
       end
 
       def rank(fqn, directories, order)

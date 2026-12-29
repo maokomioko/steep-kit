@@ -44,22 +44,25 @@ module SteepKit
       end
 
       def rescan(path)
-        program, offset, rbs_refs = @deferred.fetch(path)
-        walker = walk(program, offset, rbs_refs)
+        entry = @deferred.fetch(path)
+        walker = walk(entry[:program], entry[:offset], entry[:rbs_refs])
+
         build_scan(path, walker)
       end
 
       # Seeds any remaining unanchored compact definitions as top-level once the anchored fixpoint stabilizes.
       def seed_unanchored?(scans)
         before = @known.size
+
         @deferred.each_key do |path|
           scans[path]&.definitions&.each do |definition|
-            next if definition.fqn.include?('#<')
+            next if definition.singleton?
 
             parts = definition.fqn.split('::')
             parts.size.times { |index| @known.add(parts.first(index + 1).join('::')) }
           end
         end
+
         @known.size > before
       end
 
@@ -72,16 +75,18 @@ module SteepKit
         return [] if refs.empty?
 
         api = @packages&.public?(path) ? PublicApi.new(source, result.value) : nil
-        refs.map { |ref| [ref, api ? api.public_annotation?(ref) : false] }
+        refs.map { |ref| ref.merge(api_signature: api ? api.public_annotation?(ref) : false) }
       end
 
       def scan(path, program, offset, rbs_refs)
         before = @known.size
         walker = walk(program, offset, rbs_refs)
+
         if walker.deferred?
-          @deferred[path] = [program, offset, rbs_refs]
+          @deferred[path] = { program:, offset:, rbs_refs: }
           walker = walk(program, offset, rbs_refs) if @known.size > before
         end
+
         build_scan(path, walker)
       end
 
@@ -93,7 +98,12 @@ module SteepKit
       end
 
       def build_scan(path, walker)
-        FileScan.new(path:, definitions: walker.definitions, references: walker.references, requires: walker.requires)
+        FileScan.new(
+          path:,
+          definitions: walker.definitions,
+          references: walker.references,
+          requires: walker.requires
+        )
       end
 
       def syntax_errors(path, result, offset)

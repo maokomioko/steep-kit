@@ -33,11 +33,13 @@ module SteepKit
       def skeleton(source)
         output = +''
         position = 0
+
         source.scan(TAG) do
           match = Regexp.last_match
           output << blank(source[position...match.begin(0)]) << tag(match)
           position = match.end(0)
         end
+
         output << text(source, position)
       end
 
@@ -61,10 +63,12 @@ module SteepKit
 
         bytes = code.b
         comments = Prism.lex(code).value.map(&:first).select { |token| token.type == :COMMENT }
+
         comments.each do |token|
           range = token.location.start_offset...token.location.end_offset
           bytes[range] = blank(bytes[range])
         end
+
         bytes.force_encoding(code.encoding)
       end
 

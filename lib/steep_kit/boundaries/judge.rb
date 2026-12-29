@@ -10,12 +10,7 @@ module SteepKit
 
       def call(reference)
         reasons = reference.cross_package? ? cross_package_reasons(reference) : same_package_reasons(reference)
-        reasons.map do |reason|
-          Violation.new(
-            path: reference.path, line: reference.line, constant: reference.constant, kind: reference.kind,
-            reason:, from: reference.from, to: reference.to, owner_path: reference.owner_path
-          )
-        end
+        reasons.map { |reason| Violation.new(reference:, reason:) }
       end
 
       private
@@ -24,10 +19,12 @@ module SteepKit
         return [:host] if reference.to == HOST
 
         found = []
+
         found << :not_visible unless @packages.visible?(reference.from, reference.to)
         found << :undeclared if reference.from != HOST && !@packages.dependency?(reference.from, reference.to)
         found << :private unless reference.public?
-        found << :reopening if reference.kind == :definition
+        found << :reopening if reference.reopening?
+
         found
       end
 

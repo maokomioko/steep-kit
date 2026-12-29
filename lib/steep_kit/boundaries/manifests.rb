@@ -24,7 +24,9 @@ module SteepKit
         manifests = names.to_h { |name| [name, read(name)] }
         dependencies = manifests.transform_values { |manifest| manifest[:dependencies] }
         visible_to = manifests.transform_values { |manifest| manifest[:visible_to] }.compact
+
         check_graph(names, dependencies, visible_to)
+
         Packages.new(dependencies:, visible_to:, public_path: @settings.public_path)
       end
 
@@ -37,6 +39,7 @@ module SteepKit
       def expand(pattern)
         matches = Dir.glob(pattern, base: @root.to_s).select { |match| @root.join(match).directory? }
         @errors << "boundaries.packages #{pattern} matches no directory" if matches.empty?
+
         matches.filter_map { |match| discovered_package(pattern, Pathname(match).cleanpath.to_s) }
       end
 
@@ -63,7 +66,11 @@ module SteepKit
 
         unknown = document.keys - KEYS
         @errors << "#{file}: unknown keys: #{unknown.join(', ')} (only #{KEYS.join(' and ')} are supported)" if unknown.any?
-        { dependencies: entries(file, document, 'dependencies', required: true), visible_to: entries(file, document, 'visible_to', required: false) }
+
+        {
+          dependencies: entries(file, document, 'dependencies', required: true),
+          visible_to: entries(file, document, 'visible_to', required: false)
+        }
       end
 
       def load_document(file)
@@ -91,11 +98,13 @@ module SteepKit
           error_for(file, "missing #{key}") if required
           return required ? [] : nil
         end
+
         values = document[key]
         return not_an_array(file, key, required) unless values.is_a?(Array)
 
         list = values.filter_map { |value| entry(file, key, value) }
         duplicates(file, key, list)
+
         # A malformed optional list is dropped, not read as `[]`, so it cannot make dependencies look inert.
         list.size == values.size || required ? list.uniq : nil
       end
@@ -117,10 +126,12 @@ module SteepKit
 
       def check_graph(names, dependencies, visible_to)
         discovered = names.to_set
+
         dependencies.each do |name, list|
           list.each { |dependency| check_dependency(name, dependency, discovered, visible_to) }
         end
         visible_to.each { |name, list| check_visibility(name, list, discovered) }
+
         edges = dependencies.to_h { |name, list| [name, list.select { |dependency| discovered.include?(dependency) && dependency != name }] }
         Cycles.new(edges).call.each { |cycle| @errors << "dependency cycle: #{cycle}" }
       end
