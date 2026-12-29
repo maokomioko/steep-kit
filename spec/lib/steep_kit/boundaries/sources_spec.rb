@@ -57,4 +57,27 @@ RSpec.describe SteepKit::Boundaries::Sources do
   it 'tolerates invalid UTF-8 in a Ruby comment' do
     expect(boundary_errors(base_files.merge('packs/a/models/bad.rb' => "# \xFF\nclass Bad\nend\n".b))).to eq([])
   end
+
+  it 'rejects a regular file inside a symlinked directory escaping the repository root' do
+    Dir.mktmpdir do |outside|
+      Pathname(outside).join('evil.rb').write("class Evil\nend\n")
+      config = sources_config(['{app,packs}/**/*.rb', 'packs/a/linked/*.rb'])
+      analysis = analyze_after(base_files, config:) { |root| root.join('packs/a/linked').make_symlink(outside) }
+
+      expect(analysis.errors).to eq(['packs/a/linked/evil.rb: resolves outside the repository root'])
+    end
+  end
+
+  it 'reports a non-regular file such as a FIFO as not readable' do
+    analysis = analyze_after(base_files) { |root| File.mkfifo(root.join('packs/a/models/pipe.rb').to_s) }
+
+    expect(analysis.errors).to eq(['packs/a/models/pipe.rb: is not a readable file'])
+  end
+
+  it 'cleans brace-expanded relative dot matches from source patterns' do
+    files = base_files.merge('boot.rb' => "class Boot\nend\n")
+    config = sources_config(['{app,packs}/**/*.rb', '{.,packs/a}/*.rb'])
+
+    expect(analyze_boundaries(files, config:).files).to include('boot.rb')
+  end
 end

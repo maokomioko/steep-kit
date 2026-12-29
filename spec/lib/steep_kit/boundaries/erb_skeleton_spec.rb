@@ -31,6 +31,12 @@ RSpec.describe SteepKit::Boundaries::ErbSkeleton do
 
   it 'raises with the line of a tag that never closes' do
     expect { described_class.call("a\nb <%= Widget\n") }.to raise_error(described_class::Unterminated) { |error| expect(error.line).to eq(2) }
+    expect { described_class.call("\n<%= Widget\n") }.to raise_error(described_class::Unterminated) { |error| expect(error.line).to eq(2) }
+  end
+
+  it 'matches only paths ending with .erb' do
+    expect(described_class.template?('app/views/x.html.erb')).to be(true)
+    expect(described_class.template?('app/views/x.erb.rb')).to be(false)
   end
 
   it 'wraps the skeleton in one line so reported lines shift by one' do

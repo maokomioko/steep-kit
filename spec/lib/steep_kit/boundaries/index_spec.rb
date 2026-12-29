@@ -131,5 +131,42 @@ RSpec.describe SteepKit::Boundaries::Index do
       expect(boundary_violations(files.merge('packs/a/models/mine.rb' => "Shop::ITEMS += [1]\n")))
         .to include('packs/a/models/mine.rb:1: Shop::ITEMS is private to packs/b (packs/b/models/shop/items.rb)')
     end
+
+    it 'does not own constants defined inside a singleton class' do
+      files = base_files.merge('packs/b/models/secret.rb' => "class Secret\n  class << self\n    HIDDEN = 1\n  end\nend\n")
+      index = described_class.new(
+        scans: { 'packs/b/models/secret.rb' => SteepKit::Boundaries::FileScan.new(
+          path: 'packs/b/models/secret.rb',
+          definitions: [SteepKit::Boundaries::Definition.new(fqn: '#<Class:Secret>::HIDDEN', line: 3, written: 1, kind: :constant)],
+          references: [],
+          requires: []
+        ) },
+        packages: SteepKit::Boundaries::Packages.new(dependencies: { 'packs/b' => [] }, visible_to: {}, public_path: 'public'),
+        host: %w[app lib]
+      )
+
+      expect(index.owners).to be_empty
+      expect(boundary_errors(files)).to eq([])
+    end
+
+    it 'does not report duplicate owners when one file defines a secondary constant twice' do
+      files = shop_files.merge('packs/b/models/shop/defs.rb' => "module Shop\n  RETRY = 1\n  RETRY = 2\nend\n")
+
+      expect(boundary_errors(files)).to eq([])
+      expect(boundary_violations(files.merge('packs/a/models/mine.rb' => "X = Shop::RETRY\n")))
+        .to eq(['packs/a/models/mine.rb:1: Shop::RETRY is private to packs/b (packs/b/models/shop/defs.rb)'])
+    end
+
+    it 'blocks secondary class ownership when another file defines children under it, but allows self-owned children' do
+      shared = shop_files.merge(
+        'packs/b/models/shop/sub/leaf.rb' => "module Shop\n  class Sub::Leaf\n  end\nend\n",
+        'packs/b/models/shop/zz_extra.rb' => "module Shop\n  class Sub\n    class Other\n    end\n  end\nend\n"
+      )
+      sole = shop_files.merge('packs/b/models/shop/zz_extra.rb' => "module Shop\n  class Sub\n    class Leaf\n    end\n  end\nend\n")
+
+      expect(refs("X = Shop::Sub\n", files: shared)).to eq(['packs/a/models/mine.rb:1 Shop -> packs/b (constant)'])
+      expect(boundary_violations(sole.merge('packs/a/models/mine.rb' => "X = Shop::Sub\n")))
+        .to eq(['packs/a/models/mine.rb:1: Shop::Sub is private to packs/b (packs/b/models/shop/zz_extra.rb)'])
+    end
   end
 end

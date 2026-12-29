@@ -12,6 +12,13 @@ module SteepKit
 
       attr_reader :definitions, :references, :requires
 
+      def self.record_known(known, fqn)
+        return unless fqn.include?('::')
+
+        parts = fqn.split('::')
+        (2..parts.size).each { |size| known.add(parts.first(size).join('::')) }
+      end
+
       def initialize(known:, associations:, line_offset: 0)
         super()
         @known = known
@@ -137,8 +144,6 @@ module SteepKit
       end
 
       def record_scope_range(node, header)
-        return unless node.end_keyword_loc
-
         @scope_ranges << {
           header_end_line: header.location.end_line - @line_offset,
           body_start: node.body&.location&.start_offset,
@@ -205,8 +210,7 @@ module SteepKit
       end
 
       def record_known(fqn)
-        parts = fqn.split('::')
-        parts.size.times { |index| @known.add(parts.first(index + 1).join('::')) }
+        Walker.record_known(@known, fqn)
       end
 
       def reference(kind, segments, absolute, node)

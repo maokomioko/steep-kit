@@ -94,15 +94,16 @@ RSpec.describe SteepKit::Boundaries::Scanner do
       expect(refs("module Shop\n  class Mine\n  end\n\n  X = Thing\nend\n", files:).grep(/Thing/)).to eq(['packs/a/models/mine.rb:5 Shop::Thing -> packs/b (constant)'])
     end
 
-    it 'does not pollute known names from a single-segment class inside an unanchored compact header' do
-      files = package_set('a' => ['z'], 'c' => [], 'z' => []).merge(
+    it 'does not pollute known names from an unanchored compact header or its nested classes' do
+      base = package_set('a' => ['z'], 'c' => [], 'z' => []).merge(
         'packs/a/01_nested.rb' => "module Outer\n  class Inner::Sub\n    class Deep\n    end\n  end\nend\n",
-        'packs/z/public/outer/inner.rb' => "module Outer\n  module Inner\n  end\nend\n",
-        'packs/c/models/other.rb' => "module Inner\n  class Sub::Extra\n  end\nend\n"
+        'packs/z/public/outer/inner.rb' => "module Outer\n  module Inner\n  end\nend\n"
       )
+      sub_files = base.merge('packs/c/public/extra.rb' => "module Inner\n  class Sub::Extra\n  end\nend\n", 'packs/a/models/use.rb' => "X = Sub::Extra\n")
+      deep_files = base.merge('packs/c/public/leaf.rb' => "module Inner\n  module Sub\n    class Deep::Leaf\n    end\n  end\nend\n", 'packs/a/models/use.rb' => "X = Deep::Leaf\n")
 
-      expect(analyze_boundaries(files).references.map(&:constant)).not_to include('Inner::Sub')
-      expect(boundary_violations(files).grep(%r{\Apacks/c/})).to eq([])
+      expect(cross_references(sub_files).grep(%r{\Apacks/a/models/use\.rb})).to eq(['packs/a/models/use.rb:1 Sub::Extra -> packs/c (constant)'])
+      expect(cross_references(deep_files).grep(%r{\Apacks/a/models/use\.rb})).to eq(['packs/a/models/use.rb:1 Deep::Leaf -> packs/c (constant)'])
     end
 
     it 'anchors a compact header under a top-level compact header regardless of file order' do
@@ -117,6 +118,38 @@ RSpec.describe SteepKit::Boundaries::Scanner do
 
       expect(boundary_violations(early)).to include('packs/a/models/zz_use.rb:2: Other::Sub is private to packs/b (packs/b/models/00/sub.rb)')
       expect(boundary_violations(late)).to include('packs/a/models/00_use.rb:2: Other::Sub is private to packs/b (packs/b/models/zz/sub.rb)')
+    end
+
+    it 'converges anchored compact headers across multiple hops before seeding unanchored names' do
+      base = package_set('a' => %w[c z], 'c' => [], 'z' => []).merge(
+        'packs/z/public/01/extra.rb' => "module Root\n  module Mid\n    class Leaf::Extra\n    end\n  end\nend\n",
+        'packs/z/public/02/leaf.rb' => "module Root\n  class Mid::Leaf\n  end\nend\n",
+        'packs/z/public/root/mid.rb' => "module Root\n  module Mid\n  end\nend\n"
+      )
+      chained = base.merge('packs/a/models/use.rb' => "X = Root::Mid::Leaf::Extra\n")
+      mixed = base.merge('packs/c/public/03/other.rb' => "module Mid\n  class Leaf::Other\n  end\nend\n", 'packs/a/models/use.rb' => "X = [Root::Mid::Leaf::Extra, Leaf::Other]\n")
+
+      expect(cross_references(chained).grep(%r{\Apacks/a/models/use\.rb})).to eq(['packs/a/models/use.rb:1 Root::Mid::Leaf::Extra -> packs/z (constant)'])
+      expect(cross_references(mixed).grep(%r{\Apacks/a/models/use\.rb})).to eq(
+        ['packs/a/models/use.rb:1 Leaf::Other -> packs/c (constant)', 'packs/a/models/use.rb:1 Root::Mid::Leaf::Extra -> packs/z (constant)']
+      )
+    end
+
+    it 'seeds every prefix of an unanchored multi-segment compact header' do
+      files = base_files.merge(
+        'packs/b/models/zz/gamma.rb' => "module Shop\n  class Alpha::Beta::Gamma\n  end\nend\n",
+        'packs/a/models/00/delta.rb' => "module Alpha\n  class Beta::Delta\n  end\nend\n",
+        'packs/b/models/use.rb' => "X = Alpha::Beta::Delta\n"
+      )
+
+      expect(cross_references(files)).to include('packs/b/models/use.rb:1 Alpha::Beta::Delta -> packs/a (constant)')
+    end
+
+    it 'marks inline RBS annotations in private files as non-API signatures' do
+      files = base_files.merge('packs/b/models/internal.rb' => "class Internal\n  # @rbs () -> Secret\n  def call = nil\nend\n")
+      rbs_refs = analyze_boundaries(files).references.select { |ref| ref.path == 'packs/b/models/internal.rb' && ref.kind == :rbs }
+
+      expect(rbs_refs.map(&:api_signature)).to eq([false])
     end
   end
 end

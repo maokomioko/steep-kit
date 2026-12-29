@@ -12,7 +12,7 @@ module SteepKit
       end
 
       def call
-        @graph.keys.sort.each { |node| connect(node) unless @index.key?(node) }
+        @graph.each_key { |node| connect(node) unless @index.key?(node) }
         @components.select { |component| component.size > 1 }.map { |component| path_through(component) }.sort
       end
 

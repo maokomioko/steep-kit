@@ -7,7 +7,7 @@ module SteepKit
       extend self
 
       def extract(path, source, comments)
-        return [] if comments.empty? || !source.valid_encoding?
+        return [] if comments.empty? || source.encoding == Encoding::BINARY || !source.valid_encoding?
         return [] unless source.include?('@rbs') || source.include?('#:') || source.include?('#[')
 
         buffer = RBS::Buffer.new(name: path, content: source)
@@ -37,7 +37,7 @@ module SteepKit
 
           rest = RBS::AST::Ruby::CommentBlock.new(buffer, block.comments.drop(1))
           rest.each_paragraph([]) { |item| collect_annotation(item, rest, found) }
-        elsif annotation
+        else
           collect_annotation(annotation, block, found)
         end
       end

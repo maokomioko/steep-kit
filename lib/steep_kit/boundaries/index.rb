@@ -29,7 +29,7 @@ module SteepKit
       private
 
       def build
-        collect_canonical.each { |fqn, paths| claim(fqn, paths.uniq) }
+        collect_canonical.each { |fqn, paths| claim(fqn, paths) }
         @canonical_owners = @owners.keys.to_set
         collect_secondary.each { |fqn, paths| claim(fqn, paths.uniq) }
       end

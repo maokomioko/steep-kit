@@ -161,6 +161,7 @@ RSpec.describe SteepKit::Config do
       expect { build.call(['packs/*']) }.to raise_error(SteepKit::Error, /boundaries must be a mapping/)
       expect { build.call(valid.merge(bogus: 1)) }.to raise_error(SteepKit::Error, /boundaries has unknown keys: bogus/)
       expect { build.call(valid.except(:packages)) }.to raise_error(SteepKit::Error, /boundaries.packages is required/)
+      expect { build.call(valid.except(:sources)) }.to raise_error(SteepKit::Error, /boundaries.sources is required/)
       expect { build.call(valid.merge(packages: 'packs')) }.to raise_error(SteepKit::Error, /boundaries.packages must be an array/)
       expect { build.call(valid.merge(packages: [])) }.to raise_error(SteepKit::Error, /boundaries.packages must not be empty/)
       expect { build.call(valid.merge(sources: [])) }.to raise_error(SteepKit::Error, /boundaries.sources must not be empty/)

@@ -20,7 +20,67 @@ RSpec.describe SteepKit::Boundaries::Walker do
     end
 
     it 'visits the dynamic part of a class header path' do
-      expect(refs("class Widget.ns::Inner\nend\n")).to eq(['packs/a/models/mine.rb:1 Widget -> packs/b (constant)'])
+      expect(refs("class Widget.ns::Inner < Secret\nend\n")).to eq(
+        ['packs/a/models/mine.rb:1 Secret -> packs/b (constant)', 'packs/a/models/mine.rb:1 Widget -> packs/b (constant)']
+      )
+      expect(refs("module Widget.ns::Inner\n  X = Secret\nend\n")).to eq(
+        ['packs/a/models/mine.rb:1 Widget -> packs/b (constant)', 'packs/a/models/mine.rb:2 Secret -> packs/b (constant)']
+      )
+    end
+
+    it 'visits singleton-class expressions, operator-write values, and dynamic path write values' do
+      source = "class << Widget\nend\nA &&= Secret\nMine::B &&= Secret\nobj.mod::C = Secret\n"
+
+      expect(refs(source)).to eq(
+        [
+          'packs/a/models/mine.rb:1 Widget -> packs/b (constant)',
+          'packs/a/models/mine.rb:3 Secret -> packs/b (constant)',
+          'packs/a/models/mine.rb:4 Secret -> packs/b (constant)',
+          'packs/a/models/mine.rb:5 Secret -> packs/b (constant)'
+        ]
+      )
+    end
+
+    it 'excludes fresh constant-path writes from self-resolving on the first assignment only' do
+      source = "class Mine\n  Mine::Secret = Secret\n  Mine::Secret = Mine::Secret\nend\n"
+      reopen = "Shop::Thing = 1\nShop::Thing = Shop::Thing\n"
+
+      expect(refs(source)).to eq(['packs/a/models/mine.rb:2 Secret -> packs/b (constant)'])
+      expect(refs(reopen).grep(/constant/)).to eq(['packs/a/models/mine.rb:2 Shop::Thing -> packs/b (constant)'])
+    end
+
+    it 'records singleton-class scopes at top-level and inside nested namespaces' do
+      walker = described_class.new(known: Set.new, associations: nil)
+      Prism.parse("class << self\n  A = 1\nend\nmodule Outer\n  class Inner\n    class << self\n      B = 1\n    end\n  end\nend\n").value.accept(walker)
+
+      expect(walker.definitions.map(&:fqn)).to include('#<Class:Object>::A', '#<Class:Outer::Inner>::B')
+    end
+
+    it 'resolves inline RBS scopes inside nested classes, single-line bodies, headers, and after end' do
+      files = shop_files.merge(
+        'packs/b/public/models/shop/my_inner/item.rb' => "module Shop\n  module MyInner\n    class Item\n    end\n  end\nend\n",
+        'packs/b/public/models/shop/my_inner/thing.rb' => "module Shop\n  module MyInner\n    class Thing\n    end\n  end\nend\n"
+      )
+      source = <<~RUBY
+        module Shop
+          class MyInner < Base #[Thing]
+            # @rbs () -> Item
+            def a = nil
+          end
+          class Box; def b = nil #: Thing
+          end
+        end
+        # @rbs () -> Thing
+        def top = nil
+      RUBY
+
+      expect(refs(source, files:).grep(/rbs/)).to eq(
+        [
+          'packs/a/models/mine.rb:2 Shop::Thing -> packs/b (rbs)',
+          'packs/a/models/mine.rb:3 Shop::MyInner::Item -> packs/b (rbs)',
+          'packs/a/models/mine.rb:6 Shop::Thing -> packs/b (rbs)'
+        ]
+      )
     end
 
     it 'visits the dynamic part of a constant path write' do
@@ -144,6 +204,32 @@ RSpec.describe SteepKit::Boundaries::Walker do
         'packs/a/models/mine.rb:4 Shop::Hidden -> packs/b (string)'
       )
     end
+
+    it 'resolves relative class_name and const_get inside scopes, while honoring :: and top receivers' do
+      files = shop_files.merge(
+        'packs/b/models/shop/sub/item.rb' => "module Shop\n  module Sub\n    class Item\n    end\n  end\nend\n",
+        'packs/b/models/shop/widget.rb' => "module Shop\n  class Widget\n  end\nend\n"
+      )
+      source = <<~RUBY
+        module Shop
+          belongs_to :a, class_name: 'Thing'
+          belongs_to :b, class_name: 'Sub::Item'
+          X = [self.const_get(:Thing), Shop.const_get('::Widget'), Shop.const_get('Sub::Item'), Object.const_get('Widget'), get_mod.const_get(:Secret), const_get('bad')]
+        end
+      RUBY
+
+      expect(refs(source, files:).grep(/(?:string|constant)/)).to eq(
+        [
+          'packs/a/models/mine.rb:2 Shop::Thing -> packs/b (string)',
+          'packs/a/models/mine.rb:3 Shop::Sub::Item -> packs/b (string)',
+          'packs/a/models/mine.rb:4 Shop -> packs/b (constant)',
+          'packs/a/models/mine.rb:4 Shop::Sub::Item -> packs/b (string)',
+          'packs/a/models/mine.rb:4 Shop::Thing -> packs/b (string)',
+          'packs/a/models/mine.rb:4 Widget -> packs/b (string)'
+        ]
+      )
+      expect(refs("Shop.const_get('bad')\nShop.const_get(dyn)\n", files:).grep(/string/)).to eq([])
+    end
   end
 
   describe 'associations' do
@@ -192,9 +278,59 @@ RSpec.describe SteepKit::Boundaries::Walker do
     end
 
     it 'handles associations inside with_options blocks' do
-      source = "class Mine\n  with_options dependent: :destroy do |o|\n    o.has_many :widgets\n  end\n  with_options polymorphic: true do\n    belongs_to :secret\n  end\nend\n"
+      source = <<~RUBY
+        class Mine
+          with_options dependent: :destroy, if: -> { Secret } do |o|
+            o.has_many :widgets
+            o.with_options polymorphic: true do |inner|
+              inner.belongs_to :secret
+              o.has_one :widget
+            end
+          end
+          with_options(polymorphic: true) { belongs_to :secret }
+          has_many :widgets
+        end
+      RUBY
 
-      expect(refs(source)).to eq(['packs/a/models/mine.rb:3 Widget -> packs/b (association)'])
+      expect(refs(source)).to eq(
+        [
+          'packs/a/models/mine.rb:2 Secret -> packs/b (constant)',
+          'packs/a/models/mine.rb:3 Widget -> packs/b (association)',
+          'packs/a/models/mine.rb:6 Widget -> packs/b (association)',
+          'packs/a/models/mine.rb:10 Widget -> packs/b (association)'
+        ]
+      )
+    end
+
+    it 'resolves scoped associations, inner source overrides, and ignores invalid with_options/association forms' do
+      source = <<~RUBY
+        module Shop
+          has_many :things
+          has_many
+          has_many ''
+          with_options('Widget')
+          other.with_options(polymorphic: true) { has_many :things }
+          with_options(polymorphic: true) { |a, _b| a.has_many :things }
+          with_options(polymorphic: true) { |(a)| a.has_many :things }
+          with_options(source: :secret) { has_many :items, through: :links, source: :thing }
+        end
+      RUBY
+
+      expect(refs(source).grep(/association/)).to eq(
+        [
+          'packs/a/models/mine.rb:2 Shop::Thing -> packs/b (association)',
+          'packs/a/models/mine.rb:6 Shop::Thing -> packs/b (association)',
+          'packs/a/models/mine.rb:9 Shop::Thing -> packs/b (association)'
+        ]
+      )
+    end
+
+    it 'records no empty references or requires for blank/dynamic association and require targets' do
+      walker = described_class.new(known: Set.new, associations: SteepKit::Boundaries::Associations.new(root: Pathname(Dir.pwd), inflections: nil))
+      Prism.parse("has_many ''\nhas_many dyn\nrequire ''\nrequire dyn\n").value.accept(walker)
+
+      expect(walker.references).to eq([])
+      expect(walker.requires).to eq([])
     end
 
     it 'camelizes belongs_to without singularizing' do
@@ -211,12 +347,12 @@ RSpec.describe SteepKit::Boundaries::Walker do
     end
 
     it 'reports missing ActiveSupport once for several associations' do
-      allow(SteepKit::Boundaries::Associations).to receive(:new).and_wrap_original do |original, **options|
-        original.call(**options).tap { |associations| allow(associations).to receive(:require).and_raise(LoadError) }
-      end
-      analysis = analyze_boundaries(base_files.merge('packs/a/models/mine.rb' => "class Mine\n  belongs_to :widget\n  has_many :secrets\nend\n"))
+      associations = SteepKit::Boundaries::Associations.new(root: Pathname(Dir.pwd), inflections: nil)
+      allow(associations).to receive(:require).and_raise(LoadError)
 
-      expect(analysis.errors.size).to eq(1)
+      expect(associations.class_name(:belongs_to, 'widget')).to be_nil
+      expect(associations.class_name(:has_many, 'secrets')).to be_nil
+      expect(associations.errors.size).to eq(1)
     end
 
     it 'reports an inflections file with a syntax error' do
@@ -250,11 +386,11 @@ RSpec.describe SteepKit::Boundaries::Walker do
       )
     end
 
-    it 'flags repo-local require into another package while ignoring gem requires' do
-      source = "require 'json'\nrequire 'packs/b/models/secret'\nrequire 'packs/b/public/models/widget'\n"
+    it 'flags repo-local require into another package while ignoring gem, receiver, and empty requires' do
+      source = "require 'json'\nrequire ''\nloader.require('packs/b/models/secret')\nrequire 'packs/b/models/secret'\nrequire 'packs/b/public/models/widget'\n"
 
       expect(boundary_violations(base_files.merge('packs/a/models/mine.rb' => source)))
-        .to eq(['packs/a/models/mine.rb:2: packs/b/models/secret.rb is private to packs/b'])
+        .to eq(['packs/a/models/mine.rb:4: packs/b/models/secret.rb is private to packs/b'])
     end
   end
 end

@@ -44,7 +44,10 @@ module BoundariesHelper
   end
 
   def boundary_violations(files, config: boundaries_config)
-    analyze_boundaries(files, config:).violations.map(&:message)
+    analysis = analyze_boundaries(files, config:)
+    raise "Unexpected boundary errors: #{analysis.errors.join('; ')}" if analysis.errors.any?
+
+    analysis.violations.map(&:message)
   end
 
   def boundary_errors(files, config: boundaries_config)
@@ -94,7 +97,10 @@ module BoundariesHelper
 
   # "path:line Constant -> owner package (kind)" for every cross-package reference.
   def cross_references(files, config: boundaries_config)
-    analyze_boundaries(files, config:).cross_package_references.map do |reference|
+    analysis = analyze_boundaries(files, config:)
+    raise "Unexpected boundary errors: #{analysis.errors.join('; ')}" if analysis.errors.any?
+
+    analysis.cross_package_references.map do |reference|
       "#{reference.path}:#{reference.line} #{reference.constant} -> #{reference.to} (#{reference.kind})"
     end
   end

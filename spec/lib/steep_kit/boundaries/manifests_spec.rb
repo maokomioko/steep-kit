@@ -47,6 +47,27 @@ RSpec.describe SteepKit::Boundaries::Manifests do
       expect(analysis.errors).to match([%r{\Apacks/a/package\.yml: cannot be read}])
     end
 
+    it 'reports an unreadable package directory instead of crashing' do
+      allow(SteepKit::Paths).to receive(:within?).and_wrap_original do |original, path, root|
+        raise Errno::EACCES, 'denied' if path.to_s.end_with?('/packs/a')
+
+        original.call(path, root)
+      end
+
+      expect(boundary_errors(base_files)).to include(match(%r{\Aboundaries\.packages packs/a cannot be read:}))
+    end
+
+    it 'reports a missing dependency once even when listed twice' do
+      files = base_files.merge('packs/a/package.yml' => manifest(%w[packs/ghost packs/ghost]))
+
+      expect(boundary_errors(files)).to eq(
+        [
+          'packs/a/package.yml: dependencies lists packs/ghost more than once',
+          'packs/a/package.yml: dependency packs/ghost is not a discovered package'
+        ]
+      )
+    end
+
     it 'reports a package.yml that is a directory as missing' do
       files = base_files.merge('packs/c/package.yml/keep' => 'x', 'packs/c/models/c_base.rb' => "class CBase\nend\n")
 
@@ -107,6 +128,12 @@ RSpec.describe SteepKit::Boundaries::Manifests do
 
     it 'reports the shortest cycle' do
       expect(boundary_errors(package_set('a' => %w[b c], 'b' => %w[a], 'c' => %w[d], 'd' => %w[a]))).to eq(['dependency cycle: packs/a -> packs/b -> packs/a'])
+    end
+
+    it 'ignores non-component branches and inner back edges when finding a cycle path' do
+      files = package_set('a' => %w[b c e], 'b' => %w[c], 'c' => %w[d], 'd' => %w[a], 'e' => %w[f], 'f' => [])
+
+      expect(boundary_errors(files)).to eq(['dependency cycle: packs/a -> packs/c -> packs/d -> packs/a'])
     end
   end
 end

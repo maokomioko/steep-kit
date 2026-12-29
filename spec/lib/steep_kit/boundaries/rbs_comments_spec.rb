@@ -46,9 +46,28 @@ RSpec.describe SteepKit::Boundaries::RbsComments do
 
   it 'ignores RDoc #:nodoc:, # @rbs skip, and generic variables, and recovers adjacent trailing comments' do
     source = "class Mine #:nodoc:\n  # @rbs skip\n  attr_reader :a #: Secret\n                 # @rbs [T] (T) -> Widget\n  def call(x) = x\nend\n"
+    extracted = described_class.extract('mine.rb', source, Prism.parse(source).comments)
 
+    expect(extracted.map { |ref| ref[:names] }).to eq([['Secret'], ['Widget']])
     expect(refs(source)).to eq(
       ['packs/a/models/mine.rb:3 Secret -> packs/b (rbs)', 'packs/a/models/mine.rb:4 Widget -> packs/b (rbs)']
     )
+  end
+
+  it 'normalizes Object:: prefixes, handles interfaces, invalid UTF-8, and per-line comment offsets' do
+    source = "# note\n# @rbs (Object::Secret, Object::Object::Widget, Object, Shop::_It, _Top) -> void\ndef call; end\n"
+    extracted = described_class.extract('mine.rb', source, Prism.parse(source).comments)
+
+    expect(extracted.map { |ref| [ref[:names], ref[:absolute], ref[:offset]] }).to eq(
+      [
+        [['Secret'], true, source.byteindex('# @rbs')],
+        [['Widget'], true, source.byteindex('# @rbs')],
+        [['Object'], false, source.byteindex('# @rbs')],
+        [['Shop'], false, source.byteindex('# @rbs')]
+      ]
+    )
+    bad = "# \xFF\n#: Secret\n".dup.force_encoding(Encoding::UTF_8)
+    expect(described_class.extract('bad.rb', bad, Prism.parse(bad).comments)).to eq([])
+    expect(described_class.extract('bad.rb', bad.b, Prism.parse(bad.b).comments)).to eq([])
   end
 end

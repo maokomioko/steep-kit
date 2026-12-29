@@ -14,6 +14,11 @@ RSpec.describe SteepKit::Boundaries::Analyzer do
       expect(boundary_errors(base_files, config: boundaries_config_with("  host: [apps, libs]\n"))).to eq(
         ['boundaries.host apps matches no directory (globs are not supported)', 'boundaries.host libs matches no directory (globs are not supported)']
       )
+      no_host = base_files.reject { |path, _| path.start_with?('app/') }
+
+      expect(boundary_errors(no_host)).to eq(
+        ['boundaries.host app matches no directory (globs are not supported)', 'boundaries.host lib matches no directory (globs are not supported)']
+      )
     end
 
     it 'lets the default entries be absent while another exists' do
@@ -96,6 +101,13 @@ RSpec.describe SteepKit::Boundaries::Analyzer do
       files = base_files.merge('packs/b/publicity/gadget.rb' => "class Gadget\nend\n", 'packs/a/models/mine.rb' => "class Mine\n  X = Gadget\nend\n")
 
       expect(boundary_violations(files)).to eq(['packs/a/models/mine.rb:2: Gadget is private to packs/b (packs/b/publicity/gadget.rb)'])
+    end
+
+    it 'matches package and public prefixes only from the start of the path' do
+      packages = SteepKit::Boundaries::Packages.new(dependencies: { 'packs/b' => [] }, visible_to: {}, public_path: 'public')
+
+      expect(packages.owner('app/packs/b/widget.rb')).to eq(SteepKit::Boundaries::HOST)
+      expect(packages.public?('packs/b/internal/packs/b/public/x.rb')).to be(false)
     end
 
     it 'checks visible_to against the referencing package, not the owner' do
@@ -205,6 +217,46 @@ RSpec.describe SteepKit::Boundaries::Analyzer do
 
     it 'numbers an unterminated tag from the whole template' do
       expect(boundary_errors(template("one\n<%= a %>\nthree\n<% oops\n"))).to eq(['packs/a/views/x.html.erb:4: syntax error: unterminated ERB tag'])
+    end
+  end
+
+  describe 'require resolution' do
+    it 'checks require_relative to non-host files, requires into host dirs, and ignores non-host plain requires' do
+      files = base_files.merge(
+        'script/helper.rb' => "HELPER = 1\n",
+        'packs/a/models/mine.rb' => "require 'script/helper'\nrequire 'app/models/host_base'\nrequire_relative '../../../script/helper'\n"
+      )
+
+      expect(boundary_violations(files)).to eq(
+        [
+          'packs/a/models/mine.rb:2: app/models/host_base.rb belongs to the host, which packages cannot reference',
+          'packs/a/models/mine.rb:3: script/helper.rb belongs to the host, which packages cannot reference'
+        ]
+      )
+    end
+
+    it 'ignores relative-escaping, dot, directory, and absolute plain requires' do
+      source = "require '/etc/passwd'\nrequire './packs/b/models/secret'\nrequire 'packs/a/../b/models/secret'\n" \
+        "require_relative '.'\nrequire_relative '..'\nrequire_relative '../../../../outside'\nrequire_relative '../../b/models'\n"
+
+      expect(boundary_violations(mine(source))).to eq([])
+    end
+
+    it 'ignores a require_relative symlink escaping the repository root' do
+      Dir.mktmpdir do |outside|
+        Pathname(outside).join('ext.rb').write("X = 1\n")
+        files = mine("require_relative 'ext'\n")
+        analysis = analyze_after(files) { |root| root.join('packs/a/models/ext.rb').make_symlink(Pathname(outside).join('ext.rb')) }
+
+        expect(analysis.errors).to eq(['packs/a/models/ext.rb: resolves outside the repository root'])
+        expect(analysis.violations).to eq([])
+      end
+    end
+
+    it 'does not treat same-package require_relative or reopening in a public file as a public API leak' do
+      files = base_files.merge('packs/b/public/models/exposed.rb' => "require_relative '../../models/secret'\nclass Secret\nend\n")
+
+      expect(boundary_violations(files)).to eq([])
     end
   end
 end

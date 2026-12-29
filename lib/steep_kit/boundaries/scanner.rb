@@ -56,10 +56,7 @@ module SteepKit
 
         @deferred.each_key do |path|
           scans[path]&.definitions&.each do |definition|
-            next if definition.singleton?
-
-            parts = definition.fqn.split('::')
-            parts.size.times { |index| @known.add(parts.first(index + 1).join('::')) }
+            Walker.record_known(@known, definition.fqn) unless definition.singleton?
           end
         end
 

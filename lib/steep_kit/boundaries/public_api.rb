@@ -48,22 +48,23 @@ module SteepKit
         end
 
         def record(stmt, current)
-          if stmt.is_a?(Prism::DefNode) && stmt.receiver.nil?
-            @instance[stmt.name] = current
-            return current
+          case stmt
+          when Prism::DefNode
+            @instance[stmt.name] = current if stmt.receiver.nil?
+            current
+          when Prism::SingletonClassNode
+            record_singleton_new(stmt) if stmt.expression.is_a?(Prism::SelfNode)
+            current
+          when Prism::CallNode
+            stmt.receiver.nil? ? record_call(stmt, current) : current
+          else
+            current
           end
-
-          return record_singleton_new(stmt, current) if stmt.is_a?(Prism::SingletonClassNode) && stmt.expression.is_a?(Prism::SelfNode)
-          return current unless stmt.is_a?(Prism::CallNode) && stmt.receiver.nil?
-
-          record_call(stmt, current)
         end
 
-        def record_singleton_new(node, current)
+        def record_singleton_new(node)
           visibility = Scope.new(ValueClasses.statements(node)).singleton_new_visibility
           @singleton[:new] = visibility if visibility
-
-          current
         end
 
         def record_call(stmt, current)

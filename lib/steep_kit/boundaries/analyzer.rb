@@ -92,8 +92,6 @@ module SteepKit
 
       # Every listed host entry must be a directory; the default `app` and `lib` may be absent while another exists.
       def host_errors
-        return [] if @settings.host.empty?
-
         missing = @settings.host.reject { |directory| @root.join(directory).directory? }
         missing -= Settings::DEFAULT_BOUNDARIES_HOST if missing.size < @settings.host.size
         missing.map { |directory| "boundaries.host #{directory} matches no directory (globs are not supported)" }
