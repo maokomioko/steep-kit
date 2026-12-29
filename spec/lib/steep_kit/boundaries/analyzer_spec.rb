@@ -21,10 +21,15 @@ RSpec.describe SteepKit::Boundaries::Analyzer do
       expect(boundary_errors(base_files.merge('packs/a/models/user.rb' => "class User\nend\n"), config: boundaries_config_with("  host: [app, lib]\n"))).to eq([])
     end
 
-    it 'rejects an empty host list' do
-      with_fixture(base_files, boundaries_config_with("  host: []\n")) do |root|
-        expect { SteepKit::Config.load(root:) }.to raise_error(SteepKit::Error, 'boundaries.host must not be empty')
-      end
+    it 'allows an explicit empty host list for pure-packs repos' do
+      files = {
+        'packs/a/package.yml' => manifest(['packs/b']), 'packs/a/models/user.rb' => "class User\n  X = Widget\nend\n",
+        'packs/b/package.yml' => manifest, 'packs/b/public/models/widget.rb' => "class Widget\nend\n"
+      }
+      config = "signature_paths: []\nboundaries:\n  packages: [packs/*]\n  sources: ['packs/**/*.rb']\n  host: []\n"
+
+      expect(boundary_errors(files, config:)).to eq([])
+      expect(boundary_violations(files, config:)).to eq([])
     end
 
     it 'keeps a sibling directory that shares a package name prefix in the host' do
@@ -50,6 +55,32 @@ RSpec.describe SteepKit::Boundaries::Analyzer do
       files = base_files.merge('packs/c/package.yml' => manifest, 'packs/cc/package.yml' => manifest, 'packs/cc/models/cc_base.rb' => "class CcBase\nend\n")
 
       expect(boundary_errors(files)).to eq(['package packs/c has no scanned files; check boundaries.sources'])
+    end
+
+    it 'reports a parent package whose only scanned files belong to a nested package' do
+      files = base_files.merge('packs/c/package.yml' => manifest, 'packs/c/inner/package.yml' => manifest, 'packs/c/inner/models/in.rb' => "class In\nend\n")
+      config = "signature_paths: [app]\nboundaries:\n  packages: [packs/*, packs/c/inner]\n  sources: ['{app,packs}/**/*.rb']\n"
+
+      expect(boundary_errors(files, config:)).to eq(['package packs/c has no scanned files; check boundaries.sources'])
+    end
+
+    it 'rejects an inflections symlink escaping the repository without loading it' do
+      Dir.mktmpdir do |outside|
+        Pathname(outside).join('evil.rb').write("raise 'must not execute'\n")
+        files = base_files.merge('packs/a/models/mine.rb' => "class Mine\n  belongs_to :widget\nend\n")
+        analysis = analyze_after(files, config: boundaries_config_with("  inflections: etc/inflections.rb\n")) do |root|
+          root.join('etc').mkpath
+          root.join('etc/inflections.rb').make_symlink(Pathname(outside).join('evil.rb'))
+        end
+
+        expect(analysis.errors).to eq(['boundaries.inflections resolves outside the repository root: etc/inflections.rb'])
+      end
+    end
+
+    it 'reports 3 owners accurately when three files define the same constant' do
+      files = base_files.merge('packs/a/models/widget.rb' => "class Widget\nend\n", 'app/models/widget.rb' => "class Widget\nend\n")
+
+      expect(boundary_errors(files)).to eq(['Widget has 3 owners: app/models/widget.rb, packs/a/models/widget.rb, packs/b/public/models/widget.rb'])
     end
   end
 
@@ -140,8 +171,13 @@ RSpec.describe SteepKit::Boundaries::Analyzer do
       expect(boundary_errors(template("<% if x %>\n"))).to all(match(/x\.html\.erb:[1-9]/))
     end
 
-    it 'defines nothing' do
-      expect(refs("<% module Shop; end %>\n", path: 'packs/a/views/x.html.erb')).to be_empty
+    it 'treats module/class definitions inside ERB tags as syntax errors' do
+      expect(boundary_errors(template("<% module Shop; end %>\n"))).to match([%r{\Apacks/a/views/x\.html\.erb:1: syntax error:}])
+    end
+
+    it 'flags reopenings inside a singleton class in ERB without owning constants' do
+      expect(refs("<% class << Object; Shop::X = 1; end %>\n", path: 'packs/a/views/x.html.erb'))
+        .to eq(['packs/a/views/x.html.erb:1 Shop -> packs/b (definition)'])
     end
 
     it 'reads a double-equals tag' do

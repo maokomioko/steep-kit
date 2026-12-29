@@ -21,9 +21,32 @@ RSpec.describe SteepKit::Boundaries::Manifests do
     it 'ignores files that match a package pattern' do
       expect(boundary_errors(base_files.merge('packs/README.md' => "hi\n"))).to eq([])
     end
+
+    it 'rejects a glob matching the repository root as a package' do
+      expect(boundary_errors(base_files, config: packages_config(['{.,packs/*}']))).to include(match(/matches the repository root/))
+    end
+
+    it 'rejects a package directory or manifest resolving outside the repository root' do
+      Dir.mktmpdir do |outside|
+        Pathname(outside).join('package.yml').write("dependencies: []\n")
+        analysis = analyze_after(base_files) do |root|
+          root.join('packs/escape').make_symlink(outside)
+          root.join('packs/a/package.yml').tap(&:delete).make_symlink(Pathname(outside).join('package.yml'))
+        end
+
+        expect(analysis.errors).to include('boundaries.packages packs/escape resolves outside the repository root', 'packs/a/package.yml: resolves outside the repository root')
+      end
+    end
   end
 
   describe 'reading' do
+    it 'reports an unreadable manifest instead of crashing' do
+      skip 'root ignores file modes' if Process.uid.zero?
+      analysis = analyze_after(base_files) { |root| root.join('packs/a/package.yml').chmod(0) }
+
+      expect(analysis.errors).to match([%r{\Apacks/a/package\.yml: cannot be read}])
+    end
+
     it 'reports a package.yml that is a directory as missing' do
       files = base_files.merge('packs/c/package.yml/keep' => 'x', 'packs/c/models/c_base.rb' => "class CBase\nend\n")
 

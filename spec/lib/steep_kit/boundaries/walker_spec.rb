@@ -30,6 +30,27 @@ RSpec.describe SteepKit::Boundaries::Walker do
     it 'reads a constant used as a hash key' do
       expect(refs("X = { Widget => 1 }\n")).to eq(['packs/a/models/mine.rb:1 Widget -> packs/b (constant)'])
     end
+
+    it 'resolves a same-named superclass to the outer constant instead of self' do
+      host = base_files.merge('app/models/application_record.rb' => "class ApplicationRecord\nend\n")
+      nested = host.merge('packs/a/models/orders/application_record.rb' => "module Orders\n  class ApplicationRecord < ApplicationRecord\n  end\nend\n")
+
+      expect(boundary_violations(nested)).to eq(
+        ['packs/a/models/orders/application_record.rb:2: ApplicationRecord belongs to the host, which packages cannot reference']
+      )
+      expect(refs("class Mine\n  class Secret < Secret\n  end\nend\n")).to eq(['packs/a/models/mine.rb:2 Secret -> packs/b (constant)'])
+    end
+
+    it 'resolves the right-hand side of a fresh same-named constant write to the outer constant' do
+      expect(refs("class Mine\n  Secret = Secret.new\nend\n")).to eq(['packs/a/models/mine.rb:2 Secret -> packs/b (constant)'])
+      expect(refs("class Mine\n  Secret = 1\n  Secret = Secret + 1\nend\n")).to be_empty
+    end
+
+    it 'keeps singleton-class constant definitions from shadowing the enclosing class' do
+      source = "class Mine\n  class << self\n    Widget = 1\n    A = Widget\n  end\n  B = Widget\nend\n"
+
+      expect(refs(source)).to eq(['packs/a/models/mine.rb:6 Widget -> packs/b (constant)'])
+    end
   end
 
   describe 'Object prefixes' do
@@ -82,11 +103,46 @@ RSpec.describe SteepKit::Boundaries::Walker do
       )
     end
 
-    it 'reads a leading :: as absolute' do
+    it 'resolves constantize at top-level even without a leading ::' do
       files = shop_files.merge('packs/b/public/models/shop/widget.rb' => "module Shop\n  class Widget\n  end\nend\n")
-      source = "module Shop\n  class Mine\n    X = '::Widget'.constantize\n  end\nend\n"
+      source = "module Shop\n  class Mine\n    A = 'Widget'.constantize\n    B = '::Widget'.constantize\n    C = ActiveSupport::Inflector.constantize('Widget')\n  end\nend\n"
 
-      expect(refs(source, files:).grep(/Widget/)).to eq(['packs/a/models/mine.rb:3 Widget -> packs/b (string)'])
+      expect(refs(source, files:).grep(/Widget/)).to eq(
+        [
+          'packs/a/models/mine.rb:3 Widget -> packs/b (string)',
+          'packs/a/models/mine.rb:4 Widget -> packs/b (string)',
+          'packs/a/models/mine.rb:5 Widget -> packs/b (string)'
+        ]
+      )
+    end
+
+    it 'reads string class_name keys, source_type options, and frozen string literals' do
+      source = <<~RUBY
+        class Mine
+          belongs_to :a, 'class_name' => 'Widget'.freeze
+          has_many :b, through: :links, source: :item, source_type: 'Shop::Thing'
+          X = 'Widget'.freeze.constantize
+        end
+      RUBY
+
+      expect(refs(source)).to eq(
+        [
+          'packs/a/models/mine.rb:2 Widget -> packs/b (string)',
+          'packs/a/models/mine.rb:3 Shop::Thing -> packs/b (string)',
+          'packs/a/models/mine.rb:4 Widget -> packs/b (string)'
+        ]
+      )
+    end
+
+    it 'reads const_get and friends on top-level, implicit, and constant receivers' do
+      files = shop_files.merge('packs/b/models/shop/hidden.rb' => "module Shop\n  class Hidden\n  end\nend\n")
+      source = "class Mine\n  A = Object.const_get('Widget')\n  B = const_defined?(:Secret)\n  C = Shop.const_get(:Hidden)\nend\n"
+
+      expect(refs(source, files:)).to include(
+        'packs/a/models/mine.rb:2 Widget -> packs/b (string)',
+        'packs/a/models/mine.rb:3 Secret -> packs/b (string)',
+        'packs/a/models/mine.rb:4 Shop::Hidden -> packs/b (string)'
+      )
     end
   end
 
@@ -95,8 +151,12 @@ RSpec.describe SteepKit::Boundaries::Walker do
       expect(refs("class Mine\n  validates :widget, presence: true\n  scope :widgets, -> {}\nend\n")).to be_empty
     end
 
-    it 'infers a class for polymorphic: false' do
-      expect(refs("class Mine\n  belongs_to :widget, polymorphic: false\nend\n")).to eq(['packs/a/models/mine.rb:2 Widget -> packs/b (association)'])
+    it 'infers a class for polymorphic: false and class_name: nil' do
+      source = "class Mine\n  belongs_to :widget, polymorphic: false\n  has_one 'widget', class_name: nil\nend\n"
+
+      expect(refs(source)).to eq(
+        ['packs/a/models/mine.rb:2 Widget -> packs/b (association)', 'packs/a/models/mine.rb:3 Widget -> packs/b (association)']
+      )
     end
 
     it 'reads an explicit hash of options' do
@@ -115,19 +175,39 @@ RSpec.describe SteepKit::Boundaries::Walker do
       expect(refs("class Mine\n  has_many some_names\n  belongs_to Widget\nend\n")).to eq(['packs/a/models/mine.rb:3 Widget -> packs/b (constant)'])
     end
 
-    it 'infers a through association from its name, and class_name: replaces the inference' do
-      files = base_files.merge('packs/b/models/owner.rb' => "class Owner\nend\n")
-      through = "class Mine\n  has_many :owners, through: :links, source: :invoice\nend\n"
-      renamed = "class Mine\n  has_many :owners, through: :links, source: :invoice, class_name: 'Widget'\nend\n"
+    it 'infers a through association from source when present, else from its name' do
+      files = base_files.merge('packs/b/models/owner.rb' => "class Owner\nend\n", 'packs/b/models/invoice.rb' => "class Invoice\nend\n")
+      source = [
+        'class Mine', '  has_many :owners, through: :links', '  has_many :owners, through: :links, source: :invoice',
+        "  has_many :owners, through: :links, source: :invoice, class_name: 'Widget'", 'end'
+      ].join("\n")
 
-      expect(refs(through, files:)).to eq(['packs/a/models/mine.rb:2 Owner -> packs/b (association)'])
-      expect(refs(renamed, files:)).to eq(['packs/a/models/mine.rb:2 Widget -> packs/b (string)'])
+      expect(refs(source, files:)).to eq(
+        [
+          'packs/a/models/mine.rb:2 Owner -> packs/b (association)',
+          'packs/a/models/mine.rb:3 Invoice -> packs/b (association)',
+          'packs/a/models/mine.rb:4 Widget -> packs/b (string)'
+        ]
+      )
+    end
+
+    it 'handles associations inside with_options blocks' do
+      source = "class Mine\n  with_options dependent: :destroy do |o|\n    o.has_many :widgets\n  end\n  with_options polymorphic: true do\n    belongs_to :secret\n  end\nend\n"
+
+      expect(refs(source)).to eq(['packs/a/models/mine.rb:3 Widget -> packs/b (association)'])
     end
 
     it 'camelizes belongs_to without singularizing' do
       files = base_files.merge('packs/b/public/models/canvas.rb' => "class Canvas\nend\n")
 
       expect(refs("class Mine\n  belongs_to :canvas\nend\n", files:)).to eq(['packs/a/models/mine.rb:2 Canvas -> packs/b (association)'])
+    end
+
+    it 'reports a missing inflections file once even when associations are present' do
+      files = base_files.merge('packs/a/models/mine.rb' => "class Mine\n  belongs_to :widget\nend\n")
+
+      expect(boundary_errors(files, config: boundaries_config_with("  inflections: config/missing.rb\n")))
+        .to eq(['boundaries.inflections does not exist: config/missing.rb'])
     end
 
     it 'reports missing ActiveSupport once for several associations' do
@@ -151,6 +231,30 @@ RSpec.describe SteepKit::Boundaries::Walker do
 
       expect(boundary_errors(files, config: boundaries_config_with("  inflections: etc/inflections.rb\n")))
         .to eq(['boundaries.inflections etc/inflections.rb failed to load: RuntimeError: boom'])
+    end
+  end
+
+  describe 'requires' do
+    it 'flags require_relative crossing package and host boundaries' do
+      source = <<~RUBY
+        require_relative 'a_base'
+        require_relative '../../b/models/secret'
+        require_relative '../../../app/models/host_base'
+      RUBY
+
+      expect(boundary_violations(base_files.merge('packs/a/models/mine.rb' => source))).to eq(
+        [
+          'packs/a/models/mine.rb:2: packs/b/models/secret.rb is private to packs/b',
+          'packs/a/models/mine.rb:3: app/models/host_base.rb belongs to the host, which packages cannot reference'
+        ]
+      )
+    end
+
+    it 'flags repo-local require into another package while ignoring gem requires' do
+      source = "require 'json'\nrequire 'packs/b/models/secret'\nrequire 'packs/b/public/models/widget'\n"
+
+      expect(boundary_violations(base_files.merge('packs/a/models/mine.rb' => source)))
+        .to eq(['packs/a/models/mine.rb:2: packs/b/models/secret.rb is private to packs/b'])
     end
   end
 end

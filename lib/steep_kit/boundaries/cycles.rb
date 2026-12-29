@@ -7,6 +7,7 @@ module SteepKit
         @index = {}
         @low = {}
         @stack = []
+        @on_stack = Set.new
         @components = []
       end
 
@@ -20,6 +21,7 @@ module SteepKit
       def connect(node)
         @index[node] = @low[node] = @index.size
         @stack.push(node)
+        @on_stack.add(node)
         @graph.fetch(node, []).each { |next_node| visit(node, next_node) }
         @components << pop_component(node) if @low[node] == @index[node]
       end
@@ -28,32 +30,38 @@ module SteepKit
         if !@index.key?(next_node)
           connect(next_node)
           @low[node] = [@low[node], @low[next_node]].min
-        elsif @stack.include?(next_node)
+        elsif @on_stack.include?(next_node)
           @low[node] = [@low[node], @index[next_node]].min
         end
       end
 
       def pop_component(node)
         component = []
-        component << @stack.pop until component.last == node
+        loop do
+          popped = @stack.pop
+          @on_stack.delete(popped)
+          component << popped
+          break if popped == node
+        end
         component
       end
 
       def path_through(component)
         start = component.min
+        members = component.to_set
         paths = { start => [start] }
         queue = [start]
         until queue.empty?
           node = queue.shift
-          closing = step(node, start, component, paths, queue)
+          closing = step(node, start, members, paths, queue)
           return (paths[closing] + [start]).join(' -> ') if closing
         end
       end
 
-      def step(node, start, component, paths, queue)
+      def step(node, start, members, paths, queue)
         @graph.fetch(node, []).sort.each do |next_node|
           return node if next_node == start
-          next if !component.include?(next_node) || paths.key?(next_node)
+          next if !members.include?(next_node) || paths.key?(next_node)
 
           paths[next_node] = paths[node] + [next_node]
           queue << next_node

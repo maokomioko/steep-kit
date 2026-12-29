@@ -1,9 +1,32 @@
 RSpec.describe SteepKit::Boundaries::Index do
   describe 'scopes' do
-    it 'stops only at names the same file defines' do
-      files = shop_files.merge('packs/a/models/other.rb' => "class Mine\n  Widget = 1\nend\n")
+    it 'stops only at unowned names the same file defines' do
+      files = shop_files.merge('packs/a/tasks/other.rake' => "class Mine\n  Widget = 1\nend\n")
 
       expect(refs("class Mine\n  X = Widget\nend\n", files:)).to include('packs/a/models/mine.rb:2 Widget -> packs/b (constant)')
+    end
+
+    it 'resolves a constant written in another owning file of the same package locally' do
+      files = shop_files.merge('packs/a/models/other.rb' => "class Mine\n  Widget = 1\nend\n")
+
+      expect(refs("class Mine\n  X = Widget\nend\n", files:)).to be_empty
+    end
+
+    it 'does not fall through to top-level foreign constants when a local prefix shadows the first segment' do
+      files = base_files.merge('packs/b/models/foo/bar.rb' => "module Foo\n  class Bar\n  end\nend\n")
+
+      expect(refs("class Mine\n  class Foo\n  end\n\n  X = Foo::Bar\nend\n", files:)).to be_empty
+    end
+
+    it 'resolves an enclosing-scope owned prefix before falling through to a public top-level path' do
+      files = base_files.merge(
+        'packs/b/models/order/billing.rb' => "module Order\n  class Billing\n  end\nend\n",
+        'packs/c/package.yml' => manifest, 'packs/c/public/billing/invoice.rb' => "module Billing\n  class Invoice\n  end\nend\n",
+        'packs/a/package.yml' => manifest(['packs/c'])
+      )
+
+      expect(boundary_violations(files.merge('packs/a/models/order.rb' => "class Order\n  X = Billing::Invoice\nend\n")))
+        .to include('packs/a/models/order.rb:2: Order::Billing is private to packs/b (packs/b/models/order/billing.rb)')
     end
 
     it 'searches the innermost scope first' do
@@ -55,6 +78,58 @@ RSpec.describe SteepKit::Boundaries::Index do
       files = base_files.merge('packs/b/public/models/outer/inner/thing.rb' => source)
 
       expect(refs("class Mine\n  X = Outer::Inner::Thing\nend\n", files:)).to eq(['packs/a/models/mine.rb:2 Outer::Inner::Thing -> packs/b (constant)'])
+    end
+  end
+
+  describe 'secondary ownership' do
+    it 'owns subclassed error classes and value objects defined in multi-definition files' do
+      errors = "class PaymentError < StandardError; end\nOrderData = Data.define(:id)\n"
+      files = base_files.merge('packs/b/models/errors.rb' => errors)
+      source = "class Mine\n  A = PaymentError\n  B = OrderData\nend\n"
+
+      expect(boundary_violations(files.merge('packs/a/models/mine.rb' => source))).to eq(
+        [
+          'packs/a/models/mine.rb:2: PaymentError is private to packs/b (packs/b/models/errors.rb)',
+          'packs/a/models/mine.rb:3: OrderData is private to packs/b (packs/b/models/errors.rb)'
+        ]
+      )
+    end
+
+    it 'owns private constants and helper classes added inside a public namespace' do
+      helpers = "module Shop\n  SECRET_TOKEN = 'x'\n  class InternalHelper\n  end\n  module InternalUtils\n    TIMEOUT = 5\n  end\nend\n"
+      files = shop_files.merge('packs/b/models/shop/helpers.rb' => helpers)
+      source = "class Mine\n  A = Shop::SECRET_TOKEN\n  B = Shop::InternalHelper\n  C = Shop::InternalUtils\nend\n"
+
+      expect(boundary_violations(files.merge('packs/a/models/mine.rb' => source))).to eq(
+        [
+          'packs/a/models/mine.rb:2: Shop::SECRET_TOKEN is private to packs/b (packs/b/models/shop/helpers.rb)',
+          'packs/a/models/mine.rb:3: Shop::InternalHelper is private to packs/b (packs/b/models/shop/helpers.rb)',
+          'packs/a/models/mine.rb:4: Shop::InternalUtils is private to packs/b (packs/b/models/shop/helpers.rb)'
+        ]
+      )
+    end
+
+    it 'does not claim reopened stdlib or gem classes in non-matching files' do
+      files = base_files.merge(
+        'lib/core_ext/string_ext.rb' => "class String\n  def slug = downcase\nend\n",
+        'lib/patches/faraday_ext.rb' => "module Faraday\n  class Error\n  end\nend\n"
+      )
+
+      expect(refs("class Mine\n  X = [String, Faraday::Error]\nend\n", files:)).to be_empty
+    end
+
+    it 'does not claim intermediate namespace wrapper modules under an owned namespace' do
+      files = shop_files.merge('packs/b/models/shop/v1/item.rb' => "module Shop\n  module V1\n    class Item\n    end\n  end\nend\n")
+
+      expect(refs("class Mine\n  X = Shop::V1\nend\n", files:)).to eq(['packs/a/models/mine.rb:2 Shop -> packs/b (constant)'])
+    end
+
+    it 'does not treat operator updates in another file as duplicate owners' do
+      files = shop_files.merge('packs/b/models/shop/items.rb' => "module Shop\n  ITEMS = []\nend\n")
+
+      expect(boundary_errors(files.merge('packs/a/models/mine.rb' => "Shop::ITEMS += [1]\n"))).to eq([])
+      expect(boundary_violations(files.merge('packs/a/models/mine.rb' => "Shop::ITEMS += [1]\n")))
+        .to include('packs/a/models/mine.rb:1: Shop::ITEMS is private to packs/b (packs/b/models/shop/items.rb)')
     end
   end
 end

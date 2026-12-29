@@ -15,6 +15,7 @@ module SteepKit
     class Analyzer
       def initialize(root:, settings:)
         @root = Pathname(root)
+        @real_root = @root.realpath
         @settings = settings
         @errors = []
       end
@@ -25,7 +26,7 @@ module SteepKit
         associations = Associations.new(root: @root, inflections: @settings.inflections)
         sources = Sources.new(root: @root, settings: @settings)
         files = sources.files
-        scans = scan(files, associations)
+        scans = scan(files, associations, packages)
         index = Index.new(scans:, packages:, host: @settings.host)
         @errors.unshift(*manifests.errors).push(*sources.errors, *index.errors, *associations.errors, *inflection_errors, *coverage_errors(packages, files))
         build(packages, files, scans, index)
@@ -35,30 +36,41 @@ module SteepKit
 
       # Compact headers are anchored on names other files define, so files that needed one are scanned again until
       # no new name appears; the result then does not depend on the order of the files.
-      def scan(files, associations)
-        scanner = Scanner.new(root: @root, associations:)
+      def scan(files, associations, packages)
+        scanner = Scanner.new(root: @root, associations:, packages:)
         scans = files.each_with_object({}) do |path, found|
           scan, errors = scanner.call(path)
           @errors.concat(errors)
           found[path] = scan if scan
         end
+        converge(scanner, scans)
+        converge(scanner, scans) if scanner.seed_unanchored?(scans)
+        scans
+      end
+
+      def converge(scanner, scans)
+        deferred = scanner.deferred_paths
+        return if deferred.empty?
+
         loop do
           size = scanner.known_size
-          scanner.deferred.to_a.each { |path| scans[path] = scanner.call(path).first }
+          deferred.each { |path| scans[path] = scanner.rescan(path) }
           break if scanner.known_size == size
         end
-        scans
       end
 
       # A package or host directory no scanned file lies under is unguarded: a likely typo or uncovered source glob.
       def coverage_errors(packages, files)
-        missing = packages.names.reject { |name| files.any? { |path| Paths.within?(path, name) } }
+        owned = files.to_set { |path| packages.owner(path) }
+        missing = packages.names.reject { |name| owned.include?(name) }
         empty = files.empty? ? ['boundaries.sources matched no files'] : []
         empty + missing.map { |name| "package #{name} has no scanned files; check boundaries.sources" } + host_errors
       end
 
       # Every listed host entry must be a directory; the default `app` and `lib` may be absent while another exists.
       def host_errors
+        return [] if @settings.host.empty?
+
         missing = @settings.host.reject { |directory| @root.join(directory).directory? }
         missing -= Settings::DEFAULT_BOUNDARIES_HOST if missing.size < @settings.host.size
         missing.map { |directory| "boundaries.host #{directory} matches no directory (globs are not supported)" }
@@ -66,7 +78,15 @@ module SteepKit
 
       def inflection_errors
         path = @settings.inflections
-        path && !@root.join(path).file? ? ["boundaries.inflections does not exist: #{path}"] : []
+        return [] unless path
+
+        full = @root.join(path)
+        return ["boundaries.inflections does not exist: #{path}"] unless full.file?
+        return ["boundaries.inflections resolves outside the repository root: #{path}"] unless Paths.within?(full.realpath, @real_root)
+
+        []
+      rescue SystemCallError => e
+        ["boundaries.inflections cannot be read: #{path} (#{e.message})"]
       end
 
       def build(packages, files, scans, index)
@@ -80,28 +100,75 @@ module SteepKit
       end
 
       def resolve(scans, packages, index)
+        @packages = packages
         resolver = Resolver.new(index)
-        found = scans.each_value.flat_map { |scan| references_of(scan, resolver) }
-        found.filter_map { |path, line, kind, target| resolved(packages, path, line, kind, target) }.uniq
-          .sort_by { |reference| [reference.path, reference.line, reference.constant, reference.kind.to_s] }
+        scans.each_value.flat_map { |scan| file_references(scan, resolver) }
       end
 
-      def references_of(scan, resolver)
-        names = scan.references.filter_map do |reference|
+      def file_references(scan, resolver)
+        found = name_references(scan, resolver) + reopened_references(scan, resolver) + require_references(scan)
+        found.uniq!
+        found.sort_by! { |reference| [reference.line, reference.constant, reference.kind.to_s] }
+        found
+      end
+
+      def name_references(scan, resolver)
+        scan.references.filter_map do |reference|
           target = resolver.resolve(reference, scan.path)
-          [scan.path, reference.line, reference.kind, target] if target
+          resolved(scan.path, reference.line, reference.kind, target, api_signature: reference.api_signature) if target
         end
-        reopened = scan.definitions.flat_map do |definition|
-          resolver.reopenings(definition, scan.path).map { |target| [scan.path, definition.line, :definition, target] }
-        end
-        names + reopened
       end
 
-      def resolved(packages, path, line, kind, target)
+      def reopened_references(scan, resolver)
+        scan.definitions.flat_map do |definition|
+          resolver.reopenings(definition, scan.path).map { |target| resolved(scan.path, definition.line, :definition, target) }
+        end
+      end
+
+      def require_references(scan)
+        scan.requires.filter_map do |req|
+          target = resolve_require_path(scan.path, req)
+          resolved(scan.path, req.line, :require, [target, target]) if target
+        end
+      end
+
+      def resolve_require_path(path, req)
+        clean = clean_require_target(path, req)
+        return nil unless clean
+
+        candidate = existing_repo_file(clean)
+        return nil unless candidate
+        return candidate if req.kind == :require_relative
+
+        candidate if @packages.owner(candidate) != HOST || @settings.host.any? { |dir| Paths.within?(candidate, dir) }
+      end
+
+      def clean_require_target(path, req)
+        if req.kind == :require_relative
+          clean = Pathname(path).dirname.join(req.target).cleanpath.to_s
+        else
+          return nil if req.target.start_with?(File::SEPARATOR, '.') || req.target.split(File::SEPARATOR).include?('..')
+
+          clean = Pathname(req.target).cleanpath.to_s
+        end
+        clean unless clean == '.' || clean == '..' || clean.start_with?("..#{File::SEPARATOR}", File::SEPARATOR)
+      end
+
+      def existing_repo_file(clean)
+        candidates = clean.end_with?('.rb') ? [clean] : [clean, "#{clean}.rb"]
+        candidates.find do |candidate|
+          full = @root.join(candidate)
+          full.file? && Paths.within?(full.realpath, @real_root)
+        rescue SystemCallError
+          false
+        end
+      end
+
+      def resolved(path, line, kind, target, api_signature: false)
         fqn, owner = target
         ResolvedReference.new(
-          path:, line:, constant: fqn, kind:, from: packages.owner(path), to: packages.owner(owner),
-          owner_path: owner, public_api: packages.public?(owner)
+          path:, line:, constant: fqn, kind:, from: @packages.owner(path), to: @packages.owner(owner),
+          owner_path: owner, public_api: @packages.public?(owner), api_signature:
         )
       end
     end

@@ -33,10 +33,10 @@ RSpec.describe SteepKit::Boundaries::Scanner do
     let(:source) { "module Widget\n  class Foo::C\n    class D::E\n    end\n  end\nend\n" }
 
     it 'is judged the same wherever it sorts' do
-      first = boundary_violations(chain_files.merge('packs/a/y.rb' => source))
-      last = boundary_violations(chain_files.merge('packs/d/y.rb' => source))
+      first = boundary_violations(chain_files.merge('packs/a/y.rb' => source)).grep(%r{\Apacks/a/})
+      last = boundary_violations(chain_files.merge('packs/d/y.rb' => source)).grep(%r{\Apacks/d/})
 
-      expect(first.map { |message| message.sub('packs/a/', 'packs/d/').sub('packs/a ', 'packs/d ') }).to eq(last)
+      expect(first.map { |message| message.gsub('packs/a', 'packs/d') }).to eq(last)
       expect(last).to include('packs/d/y.rb:3: Widget::Foo::C::D is private to packs/c (packs/c/d.rb)')
     end
   end
@@ -92,6 +92,31 @@ RSpec.describe SteepKit::Boundaries::Scanner do
       files = shop_files.merge('packs/b/public/models/shop/mine/thing.rb' => "module Shop\n  class Mine\n    class Thing\n    end\n  end\nend\n")
 
       expect(refs("module Shop\n  class Mine\n  end\n\n  X = Thing\nend\n", files:).grep(/Thing/)).to eq(['packs/a/models/mine.rb:5 Shop::Thing -> packs/b (constant)'])
+    end
+
+    it 'does not pollute known names from a single-segment class inside an unanchored compact header' do
+      files = package_set('a' => ['z'], 'c' => [], 'z' => []).merge(
+        'packs/a/01_nested.rb' => "module Outer\n  class Inner::Sub\n    class Deep\n    end\n  end\nend\n",
+        'packs/z/public/outer/inner.rb' => "module Outer\n  module Inner\n  end\nend\n",
+        'packs/c/models/other.rb' => "module Inner\n  class Sub::Extra\n  end\nend\n"
+      )
+
+      expect(analyze_boundaries(files).references.map(&:constant)).not_to include('Inner::Sub')
+      expect(boundary_violations(files).grep(%r{\Apacks/c/})).to eq([])
+    end
+
+    it 'anchors a compact header under a top-level compact header regardless of file order' do
+      early = base_files.merge(
+        'packs/b/models/00/sub.rb' => "module Shop\n  class Other::Sub\n  end\nend\n",
+        'packs/a/models/zz_use.rb' => "module Other\n  class Sub::Deep\n  end\nend\n"
+      )
+      late = base_files.merge(
+        'packs/b/models/zz/sub.rb' => "module Shop\n  class Other::Sub\n  end\nend\n",
+        'packs/a/models/00_use.rb' => "module Other\n  class Sub::Deep\n  end\nend\n"
+      )
+
+      expect(boundary_violations(early)).to include('packs/a/models/zz_use.rb:2: Other::Sub is private to packs/b (packs/b/models/00/sub.rb)')
+      expect(boundary_violations(late)).to include('packs/a/models/00_use.rb:2: Other::Sub is private to packs/b (packs/b/models/zz/sub.rb)')
     end
   end
 end

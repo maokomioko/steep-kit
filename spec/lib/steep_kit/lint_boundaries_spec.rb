@@ -105,6 +105,24 @@ RSpec.describe SteepKit::LintBoundaries do
 
       expect(violations_for("class User\n  Faraday::Error\nend\n", files:)).to be_empty
     end
+
+    it 'rejects reopening or mutating another package constant even when it is public' do
+      source = "class Widget\nend\nWidget::EXTRA = 1\nWidget.const_set(:PATCH, 2)\n"
+
+      expect(violations_for(source)).to include(
+        'packs/a/models/user.rb:1: Widget belongs to packs/b and cannot be reopened from packs/a',
+        'packs/a/models/user.rb:3: Widget belongs to packs/b and cannot be reopened from packs/a',
+        'packs/a/models/user.rb:4: Widget belongs to packs/b and cannot be reopened from packs/a'
+      )
+    end
+
+    it 'rejects the host reopening a package constant while allowing same-package reopening and subclassing' do
+      host_reopen = base_files.merge('app/models/patch.rb' => "class Widget\nend\n")
+      allowed = base_files.merge('packs/b/models/widget_ext.rb' => "class Widget\nend\n", 'packs/a/models/sub.rb' => "class Sub < Widget\nend\n")
+
+      expect(run_boundaries(host_reopen)[2]).to include('app/models/patch.rb:1: Widget belongs to packs/b and cannot be reopened from the host')
+      expect(run_boundaries(allowed).first).to eq(0)
+    end
   end
 
   describe 'manifest and graph errors' do

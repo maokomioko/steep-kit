@@ -1,17 +1,16 @@
 require 'prism'
-require_relative 'associations'
+require_relative 'call_references'
 require_relative 'records'
 
 module SteepKit
   module Boundaries
-    # Walks one parsed file, recording the constants it defines and the constant names it mentions.
+    # Walks one parsed file, recording the constants it defines and the constant/file references it mentions.
     class Walker < Prism::Visitor
-      CLASS_NAME = /\A(::)?[A-Z]\w*(::[A-Z]\w*)*\z/
-      CONSTANTIZE = %i[constantize safe_constantize].freeze
-      PATH_NODES = [Prism::ConstantPathNode, Prism::ConstantPathTargetNode].freeze
-      HASH_NODES = [Prism::KeywordHashNode, Prism::HashNode].freeze
+      include CallReferences
 
-      attr_reader :definitions, :references
+      EMPTY_SCOPES = [].freeze
+
+      attr_reader :definitions, :references, :requires
 
       def initialize(known:, associations:, line_offset: 0)
         super()
@@ -20,8 +19,14 @@ module SteepKit
         @line_offset = line_offset
         @definitions = []
         @references = []
+        @requires = []
         @scopes = []
-        @lexical = [].freeze
+        @anchored = []
+        @scope_ranges = []
+        @defined = Set.new
+        @option_frames = []
+        @lexical = EMPTY_SCOPES
+        @excluded_fqn = nil
         @deferred = false
       end
 
@@ -29,13 +34,40 @@ module SteepKit
         @deferred
       end
 
+      def attach_rbs(rbs_refs)
+        rbs_refs.each do |ref, api_signature|
+          scopes = scope_at(ref.line, ref.offset)
+          @references << NameReference.new(kind: :rbs, names: ref.names, absolute: ref.absolute, scopes:, line: ref.line, exclude: nil, api_signature:)
+        end
+      end
+
       def visit_class_node(node)
-        node.superclass&.accept(self)
-        enter(node.constant_path, node.body)
+        segments, absolute = path_of(node.constant_path)
+        unless segments
+          node.superclass&.accept(self)
+          node.constant_path.accept(self)
+          return node.body&.accept(self)
+        end
+
+        fqn, anchored = define(segments, absolute, node.constant_path, node.superclass ? :subclass : :class)
+        with_excluded(fqn) { node.superclass.accept(self) } if node.superclass
+        enter_scope(fqn, anchored, node, node.superclass || node.constant_path)
       end
 
       def visit_module_node(node)
-        enter(node.constant_path, node.body)
+        segments, absolute = path_of(node.constant_path)
+        unless segments
+          node.constant_path.accept(self)
+          return node.body&.accept(self)
+        end
+
+        fqn, anchored = define(segments, absolute, node.constant_path, :module)
+        enter_scope(fqn, anchored, node, node.constant_path)
+      end
+
+      def visit_singleton_class_node(node)
+        node.expression.accept(self)
+        enter_scope("#<Class:#{@scopes.last || 'Object'}>", false, node, node.expression)
       end
 
       def visit_constant_read_node(node)
@@ -50,123 +82,106 @@ module SteepKit
       end
 
       def visit_constant_write_node(node)
-        define([node.name.to_s], false, node)
-        node.value.accept(self)
+        fqn, _, fresh = define([node.name.to_s], false, node, :constant)
+        fresh ? with_excluded(fqn) { node.value.accept(self) } : node.value.accept(self)
       end
       alias visit_constant_or_write_node visit_constant_write_node
-      alias visit_constant_and_write_node visit_constant_write_node
-      alias visit_constant_operator_write_node visit_constant_write_node
 
-      def visit_constant_path_write_node(node)
-        define_path(node.target)
+      def visit_constant_and_write_node(node)
+        define([node.name.to_s], false, node, :constant_update)
         node.value.accept(self)
       end
+      alias visit_constant_operator_write_node visit_constant_and_write_node
+
+      def visit_constant_path_write_node(node)
+        fqn, fresh = define_path(node.target, :constant)
+        fresh ? with_excluded(fqn) { node.value.accept(self) } : node.value.accept(self)
+      end
       alias visit_constant_path_or_write_node visit_constant_path_write_node
-      alias visit_constant_path_and_write_node visit_constant_path_write_node
-      alias visit_constant_path_operator_write_node visit_constant_path_write_node
+
+      def visit_constant_path_and_write_node(node)
+        define_path(node.target, :constant_update)
+        node.value.accept(self)
+      end
+      alias visit_constant_path_operator_write_node visit_constant_path_and_write_node
 
       def visit_constant_target_node(node)
-        define([node.name.to_s], false, node)
+        define([node.name.to_s], false, node, :constant)
       end
 
       def visit_constant_path_target_node(node)
-        define_path(node)
-      end
-
-      def visit_call_node(node)
-        constantized(node)
-        association(node)
-        super
-      end
-
-      def visit_assoc_node(node)
-        class_name = literal(node.value) if option?(node, 'class_name')
-        string_reference(class_name, node.value) if class_name
-        super
+        define_path(node, :constant)
       end
 
       private
 
-      def enter(path_node, body)
-        segments, absolute = path_of(path_node)
-        unless segments
-          path_node.accept(self)
-          return body&.accept(self)
-        end
-
-        push_scope(define(segments, absolute, path_node))
-        body&.accept(self)
+      def enter_scope(fqn, anchored, node, header)
+        push_scope(fqn, anchored)
+        record_scope_range(node, header)
+        node.body&.accept(self)
         pop_scope
       end
 
-      def define_path(target)
-        segments, absolute = path_of(target)
-        segments ? define(segments, absolute, target) : visit_root(target)
+      def record_scope_range(node, header)
+        return unless node.end_keyword_loc
+
+        @scope_ranges << [header.location.end_line - @line_offset, node.body&.location&.start_offset, node.end_keyword_loc.start_offset, @lexical]
       end
 
-      def define(segments, absolute, node)
+      def scope_at(line, offset)
+        match = @scope_ranges.reverse_each.find do |header_end_line, body_start, end_offset, _|
+          offset < end_offset && (line > header_end_line || (body_start && offset >= body_start))
+        end
+        match ? match[3] : EMPTY_SCOPES
+      end
+
+      def define_path(target, kind)
+        segments, absolute = path_of(target)
+        if segments
+          fqn, _, fresh = define(segments, absolute, target, kind)
+          return [fqn, fresh]
+        end
+
+        visit_root(target)
+        [nil, false]
+      end
+
+      def define(segments, absolute, node, kind)
         segments, absolute = normalize(segments, absolute)
         fqn, anchored = qualify(segments, absolute)
-        @definitions << Definition.new(fqn:, line: line_of(node), written: segments.size)
-        @known.merge(prefixes(fqn)) if anchored
-        fqn
+        @definitions << Definition.new(fqn:, line: line_of(node), written: segments.size, kind:)
+        fresh = !@defined.add?(fqn).nil?
+        record_known(fqn) if anchored
+        [fqn, anchored, fresh]
       end
 
       # [fqn, anchored]: anchored when the name does not depend on a name this file has not seen yet.
       def qualify(segments, absolute)
         path = segments.join('::')
         return [path, true] if absolute || @scopes.empty?
-        return ["#{@scopes.last}::#{path}", true] if segments.one?
+        return ["#{@scopes.last}::#{path}", @anchored.last] if segments.one?
 
         @deferred = true
-        scope = @scopes.reverse_each.find { |candidate| @known.include?("#{candidate}::#{segments.first}") }
-        scope ? ["#{scope}::#{path}", true] : [path, false]
+        index = @scopes.rindex { |candidate| @known.include?("#{candidate}::#{segments.first}") }
+        index ? ["#{@scopes[index]}::#{path}", @anchored[index]] : [path, false]
       end
 
-      def prefixes(fqn)
+      def record_known(fqn)
         parts = fqn.split('::')
-        Array.new(parts.size) { |index| parts.first(index + 1).join('::') }
+        parts.size.times { |index| @known.add(parts.first(index + 1).join('::')) }
       end
 
       def reference(kind, segments, absolute, node)
         segments, absolute = normalize(segments, absolute)
-        @references << NameReference.new(kind:, names: segments.freeze, absolute:, scopes: @lexical, line: line_of(node))
+        @references << NameReference.new(kind:, names: segments.freeze, absolute:, scopes: @lexical, line: line_of(node), exclude: @excluded_fqn, api_signature: false)
       end
 
-      def constantized(node)
-        value = literal(node.receiver) if CONSTANTIZE.include?(node.name)
-        string_reference(value, node.receiver) if value
-      end
-
-      # The value of a plain string literal, possibly in parentheses.
-      def literal(node)
-        node = node.body.body.first if node.is_a?(Prism::ParenthesesNode) && node.body.is_a?(Prism::StatementsNode) && node.body.body.one?
-        node.unescaped if node.is_a?(Prism::StringNode)
-      end
-
-      def string_reference(value, node)
-        return unless value.match?(CLASS_NAME)
-
-        reference(:string, value.delete_prefix('::').split('::'), value.start_with?('::'), node)
-      end
-
-      def association(node)
-        return unless Associations::MACROS.include?(node.name) && (node.receiver.nil? || node.receiver.is_a?(Prism::SelfNode))
-
-        first = node.arguments&.arguments&.first
-        return unless first.is_a?(Prism::SymbolNode) && associated_class?(node)
-
-        name = @associations.class_name(node.name, first.unescaped)
-        reference(:association, name.split('::'), false, node) if name
-      end
-
-      def associated_class?(node)
-        options = node.arguments.arguments.select { |argument| HASH_NODES.any? { |type| argument.is_a?(type) } }.flat_map(&:elements)
-        options.none? { |option| option?(option, 'class_name') || (option?(option, 'polymorphic') && option.value.is_a?(Prism::TrueNode)) }
-      end
-
-      def option?(node, name)
-        node.is_a?(Prism::AssocNode) && node.key.is_a?(Prism::SymbolNode) && node.key.unescaped == name
+      def with_excluded(fqn)
+        previous = @excluded_fqn
+        @excluded_fqn = fqn
+        yield
+      ensure
+        @excluded_fqn = previous
       end
 
       def normalize(segments, absolute)
@@ -178,7 +193,7 @@ module SteepKit
       # [segments, absolute] for a path made only of constants, nil when a part is dynamic.
       def path_of(node)
         segments = []
-        while PATH_NODES.any? { |type| node.is_a?(type) }
+        while node.is_a?(Prism::ConstantPathNode) || node.is_a?(Prism::ConstantPathTargetNode)
           segments.unshift(node.name.to_s)
           node = node.parent
         end
@@ -188,17 +203,19 @@ module SteepKit
       end
 
       def visit_root(node)
-        node = node.parent while PATH_NODES.any? { |type| node.is_a?(type) }
+        node = node.parent while node.is_a?(Prism::ConstantPathNode) || node.is_a?(Prism::ConstantPathTargetNode)
         node&.accept(self)
       end
 
-      def push_scope(fqn)
+      def push_scope(fqn, anchored)
         @scopes.push(fqn)
+        @anchored.push(anchored)
         @lexical = @scopes.reverse.freeze
       end
 
       def pop_scope
         @scopes.pop
+        @anchored.pop
         @lexical = @scopes.reverse.freeze
       end
 

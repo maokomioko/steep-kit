@@ -30,7 +30,7 @@ module SteepKit
 
         values = raw[key]
         raise Error, "boundaries.#{key} must be an array" unless values.is_a?(Array)
-        raise Error, "boundaries.#{key} must not be empty" if values.empty? && key != :exclude
+        raise Error, "boundaries.#{key} must not be empty" if values.empty? && %i[packages sources].include?(key)
 
         values.map { |value| relative(key, value) }.uniq.freeze
       end
@@ -44,7 +44,10 @@ module SteepKit
         raise Error, "boundaries.#{key} entries must be relative to the repository root: #{value}" if value.start_with?(File::SEPARATOR)
         raise Error, "boundaries.#{key} entries must stay inside the repository root: #{value}" if value.split(File::SEPARATOR).include?('..')
 
-        Pathname(value).cleanpath.to_s.freeze
+        clean = Pathname(value).cleanpath.to_s
+        raise Error, "boundaries.#{key} entries must stay inside the repository root: #{value}" if clean == '.'
+
+        clean.freeze
       end
       private_class_method :patterns, :single, :relative
     end

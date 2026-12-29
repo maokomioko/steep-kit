@@ -174,6 +174,9 @@ RSpec.describe SteepKit::Config do
       expect { build.call(valid.merge(host: [''])) }.to raise_error(SteepKit::Error, /boundaries.host entries must be non-empty strings/)
       expect { build.call(valid.merge(packages: ['/abs'])) }.to raise_error(SteepKit::Error, /relative to the repository root/)
       expect { build.call(valid.merge(sources: ['../x/**'])) }.to raise_error(SteepKit::Error, /inside the repository root/)
+      expect { build.call(valid.merge(packages: ['.'])) }.to raise_error(SteepKit::Error, /inside the repository root/)
+      expect { build.call(valid.merge(host: ['./'])) }.to raise_error(SteepKit::Error, /inside the repository root/)
+      expect { build.call(valid.merge(public_path: '.')) }.to raise_error(SteepKit::Error, /inside the repository root/)
       expect { build.call(valid.merge(public_path: 3)) }.to raise_error(SteepKit::Error, /boundaries.public_path entries must be non-empty strings/)
     end
 

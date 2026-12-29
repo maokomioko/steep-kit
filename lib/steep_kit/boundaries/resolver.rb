@@ -4,41 +4,64 @@ module SteepKit
   module Boundaries
     # Maps a written constant name in a file to the file that owns it.
     class Resolver
+      EMPTY = [].freeze
+
       def initialize(index)
+        @index = index
         @owners = index.owners
-        @members = index.members
       end
 
       # [fqn, owner_path] or nil when unresolved (gem, stdlib, local, dynamic).
       def resolve(reference, path)
-        names(reference.names).each do |name|
-          scopes(reference).each do |scope|
-            fqn = scope ? "#{scope}::#{name}" : name
-            return [fqn, @owners[fqn]] if @owners.key?(fqn)
-            return nil if @members.key?(fqn) && @members[fqn].include?(path)
-          end
+        local = @index.defined_in(path)
+        return unwrap(resolve_in_scope(nil, reference.names, reference.exclude, local)) if reference.absolute
+
+        reference.scopes.each do |scope|
+          found = resolve_in_scope(scope, reference.names, reference.exclude, local)
+          return found unless found == :miss
         end
-        nil
+        unwrap(resolve_in_scope(nil, reference.names, reference.exclude, local))
       end
 
       # Owners in other files of the namespaces a header or constant-path write reopens or defines inside.
       def reopenings(definition, path)
-        parts = definition.fqn.split('::')
-        ((parts.size - definition.written + 1)..parts.size).filter_map do |size|
-          fqn = parts.first(size).join('::')
+        fqn = definition.fqn
+        return EMPTY if fqn.include?('#<')
+
+        if definition.written == 1
           owner = @owners[fqn]
-          [fqn, owner] if owner && owner != path
+          return owner && owner != path ? [[fqn, owner]] : EMPTY
+        end
+
+        parts = fqn.split('::')
+        ((parts.size - definition.written + 1)..parts.size).filter_map do |size|
+          candidate = parts.first(size).join('::')
+          owner = @owners[candidate]
+          [candidate, owner] if owner && owner != path
         end
       end
 
       private
 
-      def names(segments)
-        Array.new(segments.size) { |index| segments.first(segments.size - index).join('::') }
+      def resolve_in_scope(scope, segments, exclude, local)
+        segments.size.downto(1) do |length|
+          fqn = qualify(scope, segments, length)
+          next if fqn == exclude
+
+          owner = @owners[fqn]
+          return [fqn, owner] if owner
+          return nil if local&.include?(fqn)
+        end
+        :miss
       end
 
-      def scopes(reference)
-        reference.absolute ? [nil] : [*reference.scopes, nil]
+      def qualify(scope, segments, length)
+        name = length == 1 ? segments[0] : segments[0, length].join('::')
+        scope ? "#{scope}::#{name}" : name
+      end
+
+      def unwrap(result)
+        result == :miss ? nil : result
       end
     end
   end

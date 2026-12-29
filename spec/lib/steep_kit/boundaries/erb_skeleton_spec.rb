@@ -41,4 +41,11 @@ RSpec.describe SteepKit::Boundaries::ErbSkeleton do
   it 'parses top-level yield and return in templates' do
     expect(Prism.parse(described_class.call("<% return unless x %>\n<%= yield %>\n"))).to be_success
   end
+
+  it 'handles multibyte Ruby comments and trim-close tags without spaces' do
+    source = "<% x = 1 # 日本語 %><%= Widget-%>\n"
+
+    expect(Prism.parse(described_class.call(source))).to be_success
+    expect(skeleton(source)).to include('Widget')
+  end
 end

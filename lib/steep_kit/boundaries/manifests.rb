@@ -1,5 +1,6 @@
 require 'pathname'
 require 'yaml'
+require_relative '../paths'
 require_relative 'cycles'
 require_relative 'packages'
 
@@ -13,6 +14,7 @@ module SteepKit
 
       def initialize(root:, settings:)
         @root = root
+        @real_root = root.realpath
         @settings = settings
         @errors = []
       end
@@ -35,7 +37,23 @@ module SteepKit
       def expand(pattern)
         matches = Dir.glob(pattern, base: @root.to_s).select { |match| @root.join(match).directory? }
         @errors << "boundaries.packages #{pattern} matches no directory" if matches.empty?
-        matches.map { |match| Pathname(match).cleanpath.to_s }
+        matches.filter_map { |match| discovered_package(pattern, Pathname(match).cleanpath.to_s) }
+      end
+
+      def discovered_package(pattern, name)
+        return root_package_error(pattern) if name == HOST
+        return name if Paths.within?(@root.join(name).realpath, @real_root)
+
+        @errors << "boundaries.packages #{name} resolves outside the repository root"
+        nil
+      rescue SystemCallError => e
+        @errors << "boundaries.packages #{name} cannot be read: #{e.message}"
+        nil
+      end
+
+      def root_package_error(pattern)
+        @errors << "boundaries.packages #{pattern} matches the repository root (.), which is the host"
+        nil
       end
 
       def read(name)
@@ -51,6 +69,7 @@ module SteepKit
       def load_document(file)
         path = @root.join(file)
         return error_for(file, 'package.yml is missing') unless path.file?
+        return error_for(file, 'resolves outside the repository root') unless Paths.within?(path.realpath, @real_root)
 
         document = YAML.safe_load_file(path.to_s)
         return document if document.is_a?(Hash)
@@ -58,6 +77,8 @@ module SteepKit
         error_for(file, 'manifest must be a mapping')
       rescue Psych::Exception => e
         error_for(file, "invalid YAML: #{e.message}")
+      rescue SystemCallError, EncodingError => e
+        error_for(file, "cannot be read: #{e.message}")
       end
 
       def error_for(file, message)
@@ -95,19 +116,20 @@ module SteepKit
       end
 
       def check_graph(names, dependencies, visible_to)
+        discovered = names.to_set
         dependencies.each do |name, list|
-          list.each { |dependency| check_dependency(name, dependency, names, visible_to) }
+          list.each { |dependency| check_dependency(name, dependency, discovered, visible_to) }
         end
-        visible_to.each { |name, list| check_visibility(name, list, names) }
-        edges = dependencies.to_h { |name, list| [name, list.select { |dependency| names.include?(dependency) && dependency != name }] }
+        visible_to.each { |name, list| check_visibility(name, list, discovered) }
+        edges = dependencies.to_h { |name, list| [name, list.select { |dependency| discovered.include?(dependency) && dependency != name }] }
         Cycles.new(edges).call.each { |cycle| @errors << "dependency cycle: #{cycle}" }
       end
 
-      def check_dependency(name, dependency, names, visible_to)
+      def check_dependency(name, dependency, discovered, visible_to)
         file = "#{name}/package.yml"
         return error_for(file, 'packages cannot depend on the host (.)') if dependency == HOST
         return error_for(file, "#{name} cannot depend on itself") if dependency == name
-        return error_for(file, "dependency #{dependency} is not a discovered package") unless names.include?(dependency)
+        return error_for(file, "dependency #{dependency} is not a discovered package") unless discovered.include?(dependency)
 
         allowed = visible_to[dependency]
         return if allowed.nil? || allowed.include?(name)
@@ -115,9 +137,9 @@ module SteepKit
         error_for(file, "dependency #{dependency} is not visible to #{name}: add #{name} to #{dependency}'s visible_to or drop the dependency")
       end
 
-      def check_visibility(name, list, names)
+      def check_visibility(name, list, discovered)
         list.each do |entry|
-          next if entry == HOST || names.include?(entry)
+          next if entry == HOST || discovered.include?(entry)
 
           error_for("#{name}/package.yml", "visible_to entry #{entry} is not a discovered package")
         end

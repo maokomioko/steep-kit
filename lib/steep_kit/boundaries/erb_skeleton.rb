@@ -57,6 +57,8 @@ module SteepKit
 
       # The closing `; ` must not land inside a Ruby comment, which would swallow the next tag on the line.
       def uncommented(code)
+        return code unless code.include?('#')
+
         bytes = code.b
         comments = Prism.lex(code).value.map(&:first).select { |token| token.type == :COMMENT }
         comments.each do |token|
