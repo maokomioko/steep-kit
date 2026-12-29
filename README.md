@@ -570,17 +570,23 @@ visible_to:          # optional; absent = visible to every package and the host,
 host. A cross-package reference to a constant another package owns must satisfy all of: the owner lists the
 referencing package in `visible_to` (when it has one), the referencing package lists the owner in `dependencies`, the
 owning file lies under `<package>/<public_path>/`, and the reference does not reopen or mutate the foreign constant
-(`class`, `module`, constant assignment, `const_set`, `remove_const`). The host has no manifest and may use any
-visible package's public API (without reopening it); a package may never reference a host-owned constant or `require`
-host files. Within a package's `<public_path>/`, public inline RBS signatures (public methods, constructors unless
-`private_class_method :new`, public attributes, public constants, `module-self:`, and `class_methods`) cannot expose
-private types of that package—private methods, `private_constant`, instance variables, and method/block bodies remain
-free to use internal types. Manifest and graph problems (missing manifest, unknown key, malformed or duplicate entry,
-unknown package, `.` or self in `dependencies`, a dependency hidden by `visible_to`, dependency cycles), duplicate
-owners, syntax errors in a scanned file, a `sources` pattern that matches nothing, a scanned path that is a broken
-symlink or leaves the repository, a package none of whose files is scanned and a `host` entry that names no existing
-directory are errors; they are reported together and no references are judged until they are fixed. A config only
-needs `signature_paths` besides `boundaries:` because the shared config requires it.
+(`class`, `module`, constant assignment, `const_set`, `remove_const`). Nesting is not reopening: a `class` or `module`
+header that only declares a new class or module inside a foreign namespace (`class Billing::Invoices::Create`, or a
+`module Billing` block whose body holds nothing but class and module headers) adds nothing to the owner's constant and
+is allowed. It is still a reference, so the owner must be a declared, visible dependency and the namespace must be
+public. A header whose body is empty or holds anything besides headers (`def`, `include` or any other call, a constant
+write, `class << self`, `begin`) reopens the constant, and so do constant-path writes, `const_set` and `remove_const`.
+Each header is judged on its own. The host has no manifest and may use any visible package's public API (without
+reopening it); a package may never reference a host-owned constant or `require` host files. Within a package's
+`<public_path>/`, public inline RBS signatures (public methods, constructors unless `private_class_method :new`, public
+attributes, public constants, `module-self:`, and `class_methods`) cannot expose private types of that package—private
+methods, `private_constant`, instance variables, and method/block bodies remain free to use internal types. Manifest and
+graph problems (missing manifest, unknown key, malformed or duplicate entry, unknown package, `.` or self in
+`dependencies`, a dependency hidden by `visible_to`, dependency cycles), duplicate owners, syntax errors in a scanned
+file, a `sources` pattern that matches nothing, a scanned path that is a broken symlink or leaves the repository, a
+package none of whose files is scanned and a `host` entry that names no existing directory are errors; they are reported
+together and no references are judged until they are fixed. A config only needs `signature_paths` besides `boundaries:`
+because the shared config requires it.
 
 **Output and exit status.** Errors print as `lint-boundaries: N error(s):` and violations as
 `lint-boundaries: N violation(s):`, each followed by indented lines such as
@@ -591,7 +597,8 @@ and cannot appear in its public API`), on stderr with exit status 1; one referen
 line per rule. A clean run prints `lint-boundaries: N cross-package references respect the boundaries of M packages` on
 stdout and exits 0. To fix a violation, move the constant under `<package>/<public_path>/`, add the package to
 `dependencies`, add the referencing package to the owner's `visible_to`, expose a public type in public signatures, or
-stop referencing/reopening the constant.
+stop referencing/reopening the constant (declare a new class or module under the foreign namespace instead of adding
+members to it).
 
 **Coming from Packwerk.** `package.yml` accepts only `dependencies` and `visible_to`; delete `enforce_dependencies`,
 `enforce_privacy`, `enforce_visibility`, `public_path` and `metadata` (enforcement is always on, and the public
@@ -607,7 +614,8 @@ do). A file canonically owns the constant it defines whose last name matches the
 underscores), preferring the one whose namespace matches the most directory names. It also owns non-canonical constant
 writes (`Data.define`, `Struct.new`, `Class.new`, value constants), subclassed classes (`class CustomError <
 StandardError`), and leaf classes or modules nested inside a canonically owned namespace (so private constants or
-helpers added under a public namespace stay private to their defining file). Files outside packages and `host`
+helpers added under a public namespace stay private to their defining file). Nesting a new class under a namespace
+another file owns does not change who owns it. Files outside packages and `host`
 directories (config, bin, scripts, root files, ERB) mention constants but never own them, so reopening a gem class in
 `config/` does not give the host that class; the same applies to bare top-level reopenings (`class String` in
 `lib/core_ext/string_ext.rb`) whose file name does not match the reopened class. A file named after the class it
@@ -615,8 +623,8 @@ reopens (`lib/core_ext/string.rb` with `class String`) still owns it, so name su
 Namespaces no file is named after (a bare `module Billing` spread over many files) have no owner and are not references.
 
 **What counts as a reference.** Constant reads and paths, superclasses (including `class Foo < Foo` resolving to the
-outer `Foo`), `include` and friends, class and module headers and constant-path writes that reopen or define inside
-another file's constant, `class_name:` and `source_type:` string literals (symbol or string keys),
+outer `Foo`), `include` and friends, class and module headers that nest inside or reopen another file's constant,
+constant-path writes that define inside it, `class_name:` and `source_type:` string literals (symbol or string keys),
 `'X::Y'.constantize` / `.safe_constantize` and `ActiveSupport::Inflector.constantize` literals (always resolved from
 top-level `Object`), literal `const_get` / `const_defined?` / `const_set` / `remove_const` / `safe_const_get` calls
 (including on a constant receiver such as `Shop.const_get(:Secret)`), inferred `belongs_to` / `has_one` / `has_many` /
@@ -636,7 +644,9 @@ other data files, and `polymorphic: true` associations (unless `source_type:` or
 is skipped silently except these.
 
 Programmatic access: `SteepKit::Boundaries.analyze(config)` returns `errors`, `violations` and every resolved
-`references` entry (path, line, constant, kind, from and to package, owner path, public?).
+`references` entry (path, line, constant, kind, from and to package, owner path, public?). A header that only nests a
+new class or module under a foreign namespace has kind `:nesting`; headers that reopen it and constant writes,
+`const_set` and `remove_const` into it have kind `:definition` (`reopening?` is true only for those).
 
 ---
 

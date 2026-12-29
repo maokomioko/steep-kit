@@ -116,6 +116,50 @@ RSpec.describe SteepKit::LintBoundaries do
       )
     end
 
+    it 'allows nesting a new class under a namespace of a declared, visible dependency' do
+      expect(run_boundaries(shop_files.merge('packs/a/models/mine.rb' => "class Shop::Extra\nend\n")).first).to eq(0)
+      expect(run_boundaries(shop_files.merge('packs/a/models/mine.rb' => "module Shop\n  class Extra\n  end\nend\n")).first).to eq(0)
+    end
+
+    it 'rejects nesting under a namespace of a package that is not declared' do
+      files = shop_files.merge('packs/a/package.yml' => manifest)
+
+      expect(violations_for("class Shop::Extra\nend\n", files:))
+        .to include('packs/a/models/user.rb:1: Shop belongs to packs/b, which packs/a does not depend on')
+    end
+
+    it 'rejects nesting under a private namespace' do
+      files = shop_files.merge('packs/b/models/hidden.rb' => "module Hidden\nend\n")
+
+      expect(violations_for("class Hidden::Extra\nend\n", files:))
+        .to include('packs/a/models/user.rb:1: Hidden is private to packs/b')
+    end
+
+    it 'rejects nesting under a namespace of a package that is not visible' do
+      files = shop_files.merge('packs/a/package.yml' => manifest, 'packs/b/package.yml' => manifest(visible_to: ['packs/c'])).merge(package_files('c'))
+
+      expect(violations_for("class Shop::Extra\nend\n", files:))
+        .to include('packs/a/models/user.rb:1: Shop belongs to packs/b, which is not visible to packs/a')
+    end
+
+    it 'rejects a block header that adds members to a foreign namespace' do
+      expect(violations_for("module Shop\n  def self.x; end\n  class Extra\n  end\nend\n", files: shop_files))
+        .to include('packs/a/models/user.rb:1: Shop belongs to packs/b and cannot be reopened from packs/a')
+    end
+
+    it 'rejects an empty reopening of a foreign namespace' do
+      expect(violations_for("module Shop\nend\n", files: shop_files))
+        .to include('packs/a/models/user.rb:1: Shop belongs to packs/b and cannot be reopened from packs/a')
+    end
+
+    it 'allows the host to nest under a package namespace but not to add members to it' do
+      nesting = shop_files.merge('app/models/extra.rb' => "class Shop::Extra\nend\n")
+      adding = shop_files.merge('app/models/extra.rb' => "module Shop\n  include Comparable\nend\n")
+
+      expect(run_boundaries(nesting).first).to eq(0)
+      expect(run_boundaries(adding)[2]).to include('app/models/extra.rb:1: Shop belongs to packs/b and cannot be reopened from the host')
+    end
+
     it 'rejects the host reopening a package constant while allowing same-package reopening and subclassing' do
       host_reopen = base_files.merge('app/models/patch.rb' => "class Widget\nend\n")
       allowed = base_files.merge('packs/b/models/widget_ext.rb' => "class Widget\nend\n", 'packs/a/models/sub.rb' => "class Sub < Widget\nend\n")

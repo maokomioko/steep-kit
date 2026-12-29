@@ -22,7 +22,7 @@ RSpec.describe SteepKit::Boundaries do
 
     it 'anchors a compact header under a namespace another file defines' do
       expect(refs("module Shop\n  class Thing::Sub\n  end\nend\n")).to eq(
-        ['packs/a/models/mine.rb:1 Shop -> packs/b (definition)', 'packs/a/models/mine.rb:2 Shop::Thing -> packs/b (definition)']
+        ['packs/a/models/mine.rb:1 Shop -> packs/b (nesting)', 'packs/a/models/mine.rb:2 Shop::Thing -> packs/b (nesting)']
       )
     end
 
@@ -63,16 +63,94 @@ RSpec.describe SteepKit::Boundaries do
       expect(refs("class Widget\n  def extra; end\nend\n")).to include('packs/a/models/mine.rb:1 Widget -> packs/b (definition)')
     end
 
-    it 'treats a compact header under a foreign namespace as a reference to the namespace' do
-      expect(refs("class Shop::Extra\nend\n")).to include('packs/a/models/mine.rb:1 Shop -> packs/b (definition)')
+    it 'treats a compact header under a foreign namespace as a nesting reference to the namespace' do
+      expect(refs("class Shop::Extra\nend\n")).to include('packs/a/models/mine.rb:1 Shop -> packs/b (nesting)')
     end
 
-    it 'treats a nested module header as a reference to the foreign namespace' do
-      expect(refs("module Shop\n  class Extra\n  end\nend\n")).to include('packs/a/models/mine.rb:1 Shop -> packs/b (definition)')
+    it 'treats a nested module header holding only headers as a nesting reference to the foreign namespace' do
+      expect(refs("module Shop\n  class Extra\n  end\nend\n")).to include('packs/a/models/mine.rb:1 Shop -> packs/b (nesting)')
     end
 
-    it 'treats a constant-path write into a foreign constant as a reference' do
-      expect(refs("Widget::EXTRA = 1\n")).to include('packs/a/models/mine.rb:1 Widget -> packs/b (definition)')
+    it 'treats a two-level block header chain holding only headers as nesting' do
+      source = "module Shop\n  module Thing\n    class Extra\n    end\n  end\nend\n"
+
+      expect(refs(source)).to eq(['packs/a/models/mine.rb:1 Shop -> packs/b (nesting)', 'packs/a/models/mine.rb:2 Shop::Thing -> packs/b (nesting)'])
+    end
+
+    it 'treats an empty foreign header as a definition' do
+      expect(refs("module Shop\nend\n")).to eq(['packs/a/models/mine.rb:1 Shop -> packs/b (definition)'])
+    end
+
+    it 'treats a foreign module holding several sibling headers as nesting' do
+      source = "module Shop\n  class A\n  end\n  class B\n  end\nend\n"
+
+      expect(refs(source)).to eq(['packs/a/models/mine.rb:1 Shop -> packs/b (nesting)'])
+    end
+
+    it 'treats a foreign class header holding only headers as nesting' do
+      expect(refs("class Shop::Thing\n  class Extra\n  end\nend\n")).to include('packs/a/models/mine.rb:1 Shop::Thing -> packs/b (nesting)')
+    end
+
+    it 'treats a foreign class header whose body adds a method as a definition' do
+      expect(refs("class Shop::Thing\n  def x; end\nend\n")).to include('packs/a/models/mine.rb:1 Shop::Thing -> packs/b (definition)')
+    end
+
+    it 'treats a foreign subclass header holding only headers as nesting' do
+      expect(refs("class Shop::Thing < Object\n  class Extra\n  end\nend\n")).to include('packs/a/models/mine.rb:1 Shop::Thing -> packs/b (nesting)')
+    end
+
+    it 'treats a foreign subclass header whose body adds a method as a definition' do
+      expect(refs("class Shop::Thing < Object\n  def x; end\nend\n")).to include('packs/a/models/mine.rb:1 Shop::Thing -> packs/b (definition)')
+    end
+
+    it 'treats the prefixes of a new subclass header as nesting' do
+      expect(refs("class Shop::Thing::New < Object\nend\n")).to eq(
+        ['packs/a/models/mine.rb:1 Shop -> packs/b (nesting)', 'packs/a/models/mine.rb:1 Shop::Thing -> packs/b (nesting)']
+      )
+    end
+
+    it 'treats a parenthesised header as a definition' do
+      expect(refs("module Shop\n  (class Extra; end)\nend\n")).to include('packs/a/models/mine.rb:1 Shop -> packs/b (definition)')
+    end
+
+    it 'treats a foreign header with a rescue clause as a definition' do
+      expect(refs("module Shop\n  class Extra\n  end\nrescue\n  nil\nend\n")).to include('packs/a/models/mine.rb:1 Shop -> packs/b (definition)')
+    end
+
+    it 'treats a foreign header with an ensure clause as a definition' do
+      expect(refs("module Shop\n  class Extra\n  end\nensure\n  nil\nend\n")).to include('packs/a/models/mine.rb:1 Shop -> packs/b (definition)')
+    end
+
+    [
+      ['a method', "  def self.x; end\n"],
+      ['a mixin call', "  include Comparable\n"],
+      ['a constant write', "  EXTRA = 1\n"],
+      ['a singleton class', "  class << self\n  end\n"],
+      ['a header plus another statement', "  class Extra\n  end\n  private\n"],
+      ['a begin block', "  begin\n    class Extra\n    end\n  end\n"]
+    ].each do |label, body|
+      it "treats a foreign header whose body adds #{label} as a definition" do
+        expect(refs("module Shop\n#{body}end\n")).to include('packs/a/models/mine.rb:1 Shop -> packs/b (definition)')
+      end
+    end
+
+    it 'judges each header on its own' do
+      source = "module Shop\n  module Thing\n    def self.x; end\n  end\nend\n"
+
+      expect(refs(source)).to eq(['packs/a/models/mine.rb:1 Shop -> packs/b (nesting)', 'packs/a/models/mine.rb:2 Shop::Thing -> packs/b (definition)'])
+    end
+
+    [
+      "Shop::EXTRA = 1\n",
+      "Shop::EXTRA ||= 2\n",
+      "Shop::EXTRA += 1\n",
+      "Shop::A, Shop::B = 1, 2\n",
+      "Shop.const_set(:A, 1)\n",
+      "Shop.remove_const(:A)\n"
+    ].each do |source|
+      it "keeps #{source.strip} a definition" do
+        expect(refs(source)).to include('packs/a/models/mine.rb:1 Shop -> packs/b (definition)').and(satisfy { |found| found.none? { |line| line.end_with?('(nesting)') } })
+      end
     end
 
     it 'does not treat defining a new nested class of a local namespace as a reference' do

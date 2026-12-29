@@ -61,7 +61,7 @@ module SteepKit
         end
 
         kind = node.superclass ? :subclass : :class
-        fqn, anchored = define(segments, absolute, node.constant_path, kind)
+        fqn, anchored = define(segments, absolute, node.constant_path, kind, shell: shell?(node))
 
         with_excluded(fqn) { node.superclass.accept(self) } if node.superclass
         enter_scope(fqn, anchored, node, node.superclass || node.constant_path)
@@ -75,7 +75,7 @@ module SteepKit
           return node.body&.accept(self)
         end
 
-        fqn, anchored = define(segments, absolute, node.constant_path, :module)
+        fqn, anchored = define(segments, absolute, node.constant_path, :module, shell: shell?(node))
         enter_scope(fqn, anchored, node, node.constant_path)
       end
 
@@ -167,13 +167,26 @@ module SteepKit
         [nil, false]
       end
 
-      def define(segments, absolute, node, kind)
+      def shell?(node)
+        body = node.body
+        return false unless body.is_a?(Prism::StatementsNode)
+
+        body.body.all? { |statement| statement.is_a?(Prism::ClassNode) || statement.is_a?(Prism::ModuleNode) }
+      end
+
+      def define(segments, absolute, node, kind, shell: false)
         segments, absolute = normalize(segments, absolute)
         fqn, anchored = qualify(segments, absolute)
         fresh = !@defined.include?(fqn)
 
         @defined.add(fqn)
-        @definitions << Definition.new(fqn:, line: line_of(node), written: segments.size, kind:)
+        @definitions << Definition.new(
+          fqn:,
+          line: line_of(node),
+          written: segments.size,
+          kind:,
+          shell:
+        )
         record_known(fqn) if anchored
 
         [fqn, anchored, fresh]

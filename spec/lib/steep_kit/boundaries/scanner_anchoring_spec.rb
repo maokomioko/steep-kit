@@ -49,20 +49,20 @@ RSpec.describe SteepKit::Boundaries::Scanner do
       )
       source = "module Outer\n  module Inner\n    class A::B\n    end\n  end\nend\n"
 
-      expect(refs(source, files:).grep(/A /)).to eq(['packs/a/models/mine.rb:3 Outer::Inner::A -> packs/b (definition)'])
+      expect(refs(source, files:).grep(/A /)).to eq(['packs/a/models/mine.rb:3 Outer::Inner::A -> packs/b (nesting)'])
     end
 
     it 'knows names a nested header defines as an absolute path' do
       files = base_files.merge('packs/b/public/models/zed/inner.rb' => "module Shop\n  class ::Zed::Inner\n  end\nend\n")
       source = "module Zed\n  class Inner::Deep\n  end\nend\n"
 
-      expect(refs(source, files:)).to include('packs/a/models/mine.rb:2 Zed::Inner -> packs/b (definition)')
+      expect(refs(source, files:)).to include('packs/a/models/mine.rb:2 Zed::Inner -> packs/b (nesting)')
     end
 
     it 'knows names a top-level compact header defines' do
       files = base_files.merge('packs/b/public/models/shop/thing.rb' => "class Shop::Thing\nend\n")
 
-      expect(refs("module Shop\n  class Thing::Sub\n  end\nend\n", files:)).to include('packs/a/models/mine.rb:2 Shop::Thing -> packs/b (definition)')
+      expect(refs("module Shop\n  class Thing::Sub\n  end\nend\n", files:)).to include('packs/a/models/mine.rb:2 Shop::Thing -> packs/b (nesting)')
     end
 
     it 'knows every prefix of a defined name' do
@@ -79,7 +79,7 @@ RSpec.describe SteepKit::Boundaries::Scanner do
       files = shop_files.merge('packs/b/public/models/shop/thing/sub.rb' => "module Shop\n  module Thing\n  end\n\n  class Thing::Sub\n  end\nend\n")
       source = "module Shop\n  module Thing\n    class Sub::Deep\n    end\n  end\nend\n"
 
-      expect(refs(source, files:).grep(/Sub/)).to eq(['packs/a/models/mine.rb:3 Shop::Thing::Sub -> packs/b (definition)'])
+      expect(refs(source, files:).grep(/Sub/)).to eq(['packs/a/models/mine.rb:3 Shop::Thing::Sub -> packs/b (nesting)'])
     end
 
     it 'treats a header under Object:: as the top-level name' do

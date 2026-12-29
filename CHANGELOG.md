@@ -8,7 +8,9 @@ release.
 Strict package boundaries without Packwerk.
 
 - **`steep-kit lint-boundaries` and the `boundaries:` section:** modular monoliths can now enforce declared
-  dependencies, public APIs, `visible_to` visibility, non-reopening of foreign constants, and public inline-RBS API
+  dependencies, public APIs, `visible_to` visibility, non-reopening of foreign constants (declaring a new class or
+  module inside a foreign namespace is nesting and stays allowed with a declared dependency on a public namespace;
+  adding members to the constant, or an empty reopening, is not), and public inline-RBS API
   encapsulation (no private types leaking in public signatures) from plain `package.yml` files, with no app boot and no
   autoload-root list to keep in sync. A Prism scan resolves every constant a file mentions (including superclasses,
   reopened classes, inline RBS `# @rbs`/`#:`/`#[...]` type annotations, `class_name:`/`source_type:`, `constantize` and

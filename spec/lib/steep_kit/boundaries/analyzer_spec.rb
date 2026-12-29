@@ -143,6 +143,15 @@ RSpec.describe SteepKit::Boundaries::Analyzer do
       expect(stdout).to include(': 1 cross-package references')
     end
 
+    it 'reports a nesting header and a reopening header with their own kinds' do
+      source = "class Widget::Extra\nend\n\nclass Widget\n  def x; end\nend\n"
+      analysis = analyze_boundaries(mine(source))
+      found = analysis.references.select { |reference| reference.path == 'packs/a/models/mine.rb' }
+
+      expect(found.map { |reference| [reference.line, reference.kind] }).to eq([[1, :nesting], [4, :definition]])
+      expect(found.map(&:reopening?)).to eq([false, true])
+    end
+
     it 'orders references on one line by kind' do
       analysis = analyze_boundaries(mine("class Mine\n  X = ['Widget'.constantize, Widget]\nend\n"))
 

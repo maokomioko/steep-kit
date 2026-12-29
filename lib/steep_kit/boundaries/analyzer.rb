@@ -158,7 +158,11 @@ module SteepKit
 
       def reopened_references(scan, resolver)
         scan.definitions.flat_map do |definition|
-          resolver.reopenings(definition, scan.path).map { |target| resolved(scan.path, definition.line, :definition, target) }
+          resolver.reopenings(definition, scan.path).map do |target|
+            kind = definition.nests_in?(target.first) ? :nesting : :definition
+
+            resolved(scan.path, definition.line, kind, target)
+          end
         end
       end
 

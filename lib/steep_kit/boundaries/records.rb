@@ -3,15 +3,26 @@ module SteepKit
     HOST = '.'.freeze
 
     # A constant a file defines: its fully qualified name, the line, written segment count, and definition kind.
+    # `shell` marks a class or module header whose body holds only class or module headers.
     class Definition
       attr_reader :fqn, :line, :written, :kind
 
-      def initialize(fqn:, line:, written:, kind:)
+      def initialize(fqn:, line:, written:, kind:, shell: false)
         @fqn = fqn
         @line = line
         @written = written
         @kind = kind
+        @shell = shell
         freeze
+      end
+
+      # Whether the header only nests a new constant under `candidate`, which adds nothing to its body.
+      def nests_in?(candidate)
+        header? && (candidate != fqn || @shell)
+      end
+
+      def header?
+        %i[class subclass module].include?(kind)
       end
 
       def singleton?
