@@ -12,6 +12,7 @@ RSpec.describe SteepKit::RbsCollection do
     entries = gems.map do |name, version|
       "- name: #{name}\n  version: '#{version}'\n  source:\n    type: local\n    path: local_sigs\n"
     end
+
     "---\npath: \".gem_rbs_collection\"\ngems:\n#{entries.join}"
   end
 

@@ -1,4 +1,5 @@
 require_relative 'emit'
+require_relative 'lint_boundaries'
 require_relative 'lint_constant_access'
 require_relative 'lint_inline'
 require_relative 'lint_shadowed_types'
@@ -21,6 +22,8 @@ module SteepKit
 
     def run
       RbsCollection.new(root: @config.root, stdout: @stdout).run if checks.rbs_collection
+
+      return 1 if boundaries_enabled? && !boundaries_pass?
       return 0 unless source_checks_enabled?
 
       run_source_checks(load_analyses)
@@ -40,6 +43,14 @@ module SteepKit
 
     def load_analyses
       SourceFiles.new(root: @config.root, exclude: @config.exclude_patterns).analyses(@config.signature_paths)
+    end
+
+    def boundaries_enabled?
+      @config.boundaries && checks.lint_boundaries
+    end
+
+    def boundaries_pass?
+      LintBoundaries.new(config: @config, stdout: @stdout, stderr: @stderr).run.zero?
     end
 
     def checks
@@ -73,6 +84,7 @@ module SteepKit
     def projected_fresh?(analyses)
       project = Project.new(analyses, signature_kinds:)
       ProjectTypes.new(config: @config).call(check: true, project:)
+
       @stdout.puts("#{@config.projected_root}: up to date")
       true
     rescue OutputPlan::StaleError => e
@@ -82,7 +94,11 @@ module SteepKit
     end
 
     def emitted_fresh?(analyses)
-      Emit.new(config: @config, stdout: @stdout, stderr: @stderr).fresh?(analyses:, signature_kinds:)
+      Emit.new(
+        config: @config,
+        stdout: @stdout,
+        stderr: @stderr
+      ).fresh?(analyses:, signature_kinds:)
     end
   end
 end

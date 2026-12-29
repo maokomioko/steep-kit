@@ -14,7 +14,8 @@ module SteepKit
         return unless defined?(::Steep::TypeConstruction)
 
         PatchGuard.prepend_if_compatible?(
-          ::Steep::TypeConstruction, self,
+          ::Steep::TypeConstruction,
+          self,
           required_methods: REQUIRED_METHODS,
           label: 'concern_class_methods',
           stderr:
@@ -37,6 +38,7 @@ module SteepKit
         return unless send_node.type == :send && send_node.children == [nil, :class_methods] && args_node.children.empty?
 
         owner = module_context&.class_name or return
+
         env = checker.factory.definition_builder.env
         return unless concern_module?(env, owner)
 
@@ -54,6 +56,7 @@ module SteepKit
                when RBS::AST::Members::Extend then member.name
                when RBS::AST::Ruby::Members::ExtendMember then member.module_name
                end
+
         name && ConcernClassMethods::CONCERN_TYPE_NAMES.include?(name)
       end
 
@@ -65,6 +68,7 @@ module SteepKit
           constructor.synthesize(body_node) if body_node
         end
         add_typing(send_node, type: ::Steep::AST::Builtin.any_type)
+
         add_typing(node, type: ::Steep::AST::Builtin.any_type)
       end
     end

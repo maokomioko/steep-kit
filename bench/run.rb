@@ -88,6 +88,7 @@ module SteepKitBenchmark
         jobs: 2,
         library: File.expand_path('../lib', __dir__)
       }
+
       OptionParser.new do |parser|
         parser.banner = 'Usage: bundle exec ruby bench/run.rb --root /path/to/host [options]'
         parser.on('--root PATH') { |value| File.realpath(value) }
@@ -117,6 +118,7 @@ module SteepKitBenchmark
         runs: Array.new(@options.fetch(:runs)) { |index| run_once(index) }
       }
       json = JSON.pretty_generate(report)
+
       @options[:output] ? File.write(@options[:output], "#{json}\n") : puts(json)
 
       report[:runs].all? { |result| result[:exitstatus]&.zero? } ? 0 : 1

@@ -36,7 +36,12 @@ module SteepKit
       def rbs_type(context, subtyping, type_vars)
         return super unless Config.steep_settings.index_signatures
 
-        type = RBS::Parser.parse_type(type_location.buffer, range: type_location.range, variables: type_vars, require_eof: true)
+        type = RBS::Parser.parse_type(
+          type_location.buffer,
+          range: type_location.range,
+          variables: type_vars,
+          require_eof: true
+        )
         return unless type
 
         resolver = subtyping.factory.type_name_resolver

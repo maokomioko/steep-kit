@@ -47,6 +47,34 @@ RSpec.describe SteepKit::Check do
       end
     end
 
+    context 'with a boundaries section' do
+      let(:boundary_config) { "#{boundaries_config}checks:\n  lint_inline: false\n  lint_shadowed_types: false\n  lint_constant_access: false\n  projected_freshness: false\n" }
+      let(:violating) { base_files.merge('packs/a/package.yml' => "dependencies: []\n", 'packs/a/x.rb' => "Widget\n") }
+
+      it 'runs the boundary stage even when no source stage is enabled' do
+        status, stdout, stderr = run_check(base_files, config: boundary_config)
+
+        expect(status).to eq(0)
+        expect(stdout).to include('lint-boundaries: 0 cross-package references')
+        expect(stderr).to be_empty
+      end
+
+      it 'stops the gate before the source stages when boundaries are violated' do
+        status, stdout, stderr = run_check(violating, config: boundaries_config)
+
+        expect(status).to eq(1)
+        expect(stderr).to include('lint-boundaries: 1 violation(s):')
+        expect(stdout).not_to include('inline annotations')
+      end
+
+      it 'skips the stage with checks.lint_boundaries: false' do
+        status, stdout, = run_check(violating, config: "#{boundary_config}  lint_boundaries: false\n")
+
+        expect(status).to eq(0)
+        expect(stdout).not_to include('lint-boundaries')
+      end
+    end
+
     it 'fails on shadowed inline type names before record-constant checks' do
       status, stdout, stderr = run_check(
         {

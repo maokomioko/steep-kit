@@ -13,10 +13,62 @@ module SteepKit
   # Shared per-file parse for projection passes: the native RBS inline view
   # plus the raw Prism AST for constructs the inline parser does not model.
   class SourceAnalysis
-    Segment = Data.define(:name, :kind) # kind: :class | :module, nil for a compact-path parent
+    class Segment
+      attr_reader :name, :kind
 
-    InlineNamespace = Data.define(:segments, :decl)
-    PrismNamespace = Data.define(:segments, :node)
+      def initialize(name:, kind:)
+        @name = name
+        @kind = kind
+        freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && name == other.name && kind == other.kind
+      end
+      alias eql? ==
+
+      def hash
+        [name, kind].hash
+      end
+    end
+
+    class InlineNamespace
+      attr_reader :segments, :decl
+
+      def initialize(segments:, decl:)
+        @segments = segments
+        @decl = decl
+        freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && segments == other.segments && decl == other.decl
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, segments, decl].hash
+      end
+    end
+
+    class PrismNamespace
+      attr_reader :segments, :node
+
+      def initialize(segments:, node:)
+        @segments = segments
+        @node = node
+        freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && segments == other.segments && node == other.node
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, segments, node].hash
+      end
+    end
 
     # Diagnostics the generators tolerate (lint still reports them all): the
     # parser drops the construct and the signature is merely incomplete.
@@ -88,7 +140,12 @@ module SteepKit
 
     def rbs_source
       result = inline
-      RBS::Source::Ruby.new(result.buffer, result.prism_result, result.declarations, result.diagnostics)
+      RBS::Source::Ruby.new(
+        result.buffer,
+        result.prism_result,
+        result.declarations,
+        result.diagnostics
+      )
     end
 
     # Flattened namespaces from the native inline parser, outer-first.
@@ -130,6 +187,7 @@ module SteepKit
       return if SKIPPABLE.any? { |klass| node.is_a?(klass) } && skipped?(node)
 
       yield node
+
       return if CLOSED.any? { |klass| node.is_a?(klass) }
       return if node.is_a?(Prism::CallNode) && (node.receiver || DECLARING_CALLS.include?(node.name))
 
@@ -162,6 +220,7 @@ module SteepKit
 
     def nested_segments(parent_segments, type_name, kind)
       *parents, leaf = [*type_name.namespace.path, type_name.name].map(&:to_s)
+
       segments = parents.map { |name| Segment.new(name:, kind: nil) } + [Segment.new(name: leaf, kind:)]
       type_name.absolute? ? segments : parent_segments + segments
     end
@@ -188,8 +247,13 @@ module SteepKit
     def walk_namespace(node, parent_segments, skipped:)
       type_name = LiteralInference.constant_type_name(node.constant_path) or return
 
-      segments = nested_segments(parent_segments, type_name, node.is_a?(Prism::ClassNode) ? :class : :module)
+      segments = nested_segments(
+        parent_segments,
+        type_name,
+        node.is_a?(Prism::ClassNode) ? :class : :module
+      )
       skipped ||= skipped?(node)
+
       @walked_kinds << [SourceAnalysis.qualified_name(segments), segments.last.kind]
       @walked_namespaces << PrismNamespace.new(segments:, node:) unless skipped
       body_statements(node).each { |child| walk_prism(child, segments, skipped:) }
@@ -215,7 +279,6 @@ module SteepKit
     # RBS fails on a non-UTF-8 comment; non-UTF-8 literals are fine.
     def raise_invalid_comments!(result)
       comment = result.comments.find { |candidate| !candidate.slice.valid_encoding? } or return
-
       raise SourceError.new(@path, "comment on line #{comment.location.start_line} is not valid UTF-8")
     end
 

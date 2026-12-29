@@ -8,7 +8,7 @@ The native RBS inline parser reads comments directly from Ruby files, but cannot
 Meanwhile, large repositories adopting Steep incrementally run into silent-donor overhead, high CLI/LSP memory
 retention, drifted `rbs_rails` schemas, and runtime/signature drift.
 
-`steep-kit` closes those gaps in four places:
+`steep-kit` closes those gaps in five places:
 
 1. **Projected classic RBS (`sig/projected`)** for runtime definitions that need reopenings (`Data.define` / `Struct.new`,
    `alias` / `alias_method`, and opt-in `attr_json`, `action_mailer`, `current_attributes`, and declarative `macros`),
@@ -23,6 +23,9 @@ retention, drifted `rbs_rails` schemas, and runtime/signature drift.
 4. **Optional developer tooling**: `steep-kit fast` for targeted Steep body checks, deterministic scratch-DB
    `rbs_rails` regeneration and ActiveRecord post-processing, and `SteepKit::Runtime` for runtime RBS verification in
    test suites.
+5. **Package boundaries (`steep-kit lint-boundaries`)**: strict dependency, public-API and visibility rules for a
+   modular monolith, read from plain `package.yml` files without an app boot or Packwerk
+   ([details](#6-package-boundaries-boundaries)).
 
 Every opinionated or framework-specific convention is **off by default** and enabled explicitly in configuration.
 
@@ -229,15 +232,20 @@ bundle exec steep-kit emit [--out=PATH] [--check]      # emit classic gem RBS fr
 bundle exec steep-kit watch                            # regenerate projections on file changes
 bundle exec steep-kit fast -j 2 'lib/**/*.rb'          # check Ruby bodies matching a quoted glob
 bundle exec steep-kit rbs-rails [Model ...]            # regenerate sig/rbs_rails via scratch DB
+bundle exec steep-kit lint-boundaries                  # check package boundaries from `boundaries:`
 bundle exec steep-kit --version                        # print version
 ```
 
 - **`steep-kit` (the gate):** runs enabled stages over one shared parse and stops on the first failure:
   1. `rbs-collection` — clears hook `GIT_*` env vars and verifies the [locked collection](#3-generate-locally-verify-in-ci).
-  2. `lint-inline` — reports native inline parser diagnostics plus inline grammar pitfalls (`SingletonClassDef`, `SingletonClassMember`, `ValueClassBlockDef`, and configured `RequiredMethodType` rules).
-  3. `lint-shadowed-types` — reports relative inline type names silently captured by an enclosing namespace when a top-level constant with the same name exists (e.g. bare `String` inside `module Core` when `Core::String` exists).
-  4. `lint-constant-access` — indexes the workspace with Rubydex and verifies every literal symbol key passed to `[]`, `fetch`, `key?`, `has_key?`, `include?`, `member?`, `values_at`, `slice`, and `except` on record-typed constants (including one-hop constant aliases), even outside `checked_paths`.
-  5. `sig/projected` (and configured `emit_path`) freshness — fails with changed, missing, and stale paths if committed outputs differ from `generate` or `emit`.
+  2. `lint-boundaries` — when a [`boundaries:`](#6-package-boundaries-boundaries) section is configured (and `checks.lint_boundaries` is not `false`), checks declared package dependencies, privacy and visibility. It needs no parse of `signature_paths`, so it also runs when every source stage is disabled.
+  3. `lint-inline` — reports native inline parser diagnostics plus inline grammar pitfalls (`SingletonClassDef`, `SingletonClassMember`, `ValueClassBlockDef`, and configured `RequiredMethodType` rules).
+  4. `lint-shadowed-types` — reports relative inline type names silently captured by an enclosing namespace when a top-level constant with the same name exists (e.g. bare `String` inside `module Core` when `Core::String` exists).
+  5. `lint-constant-access` — indexes the workspace with Rubydex and verifies every literal symbol key passed to `[]`, `fetch`, `key?`, `has_key?`, `include?`, `member?`, `values_at`, `slice`, and `except` on record-typed constants (including one-hop constant aliases), even outside `checked_paths`.
+  6. `sig/projected` (and configured `emit_path`) freshness — fails with changed, missing, and stale paths if committed outputs differ from `generate` or `emit`.
+- **`steep-kit lint-boundaries`:** runs only the package boundary check described under
+  [Package boundaries](#6-package-boundaries-boundaries). It fails when `boundaries:` is not configured and runs
+  whatever `checks.lint_boundaries` says; the flag only removes the stage from the gate.
 - **`steep-kit emit [--out=PATH] [--check] [--include-private]`:** emits a single distributable classic RBS file
   (`--out`, `emit_path:`, or `sig/<gemspec>.rbs` by default) from inline RBS sources, enabled projections, and
   configured mixins, omitting `private` methods by default. When `emit_path:` is set in config, `steep-kit` checks
@@ -447,6 +455,7 @@ checks:
   lint_inline: true            # default: true
   lint_shadowed_types: true    # default: true
   lint_constant_access: true   # default: true
+  lint_boundaries: true        # default: true (runs only when `boundaries:` is configured)
   projected_freshness: true    # default: true
 
 steep:
@@ -518,6 +527,256 @@ require 'steep_kit/rbs_rails_postprocess'
 result = SteepKit::RbsRailsPostprocess.new(model).call(RbsRails::ActiveRecord.class_to_rbs(model))
 result.rbs # transformed signature text; result.rewritten and result.annotated are counts
 ```
+
+### 6. Package boundaries (`boundaries:`)
+
+`steep-kit lint-boundaries` enforces strict package isolation (declared dependencies, public APIs, visibility) from
+plain files, so a modular monolith does not need Packwerk or an app boot. It parses sources with Prism and reads
+constant ownership from what files define. It is strict by construction: there are no per-package switches and every
+problem exits non-zero.
+
+```yaml
+signature_paths: []      # required by the shared config; [] when only boundaries are used
+boundaries:
+  packages:              # required: dirs or globs; every match is a package root holding package.yml
+    - packs/*
+  sources:               # required: globs of the files that are scanned
+    - '{app,bin,config,lib,packs,script}/**/*.{rb,rake,erb,builder,gemspec,ru}'
+    - '*.{rb,rake,ru,gemspec}'
+    - Gemfile
+    - Rakefile
+  exclude:               # optional: globs removed from sources
+    - 'packs/*/{spec,test}/**'
+  ruby_extensions: [axlsx]  # optional, default []: extra extensions that are plain Ruby
+  host:                  # optional, default [app, lib]: host directories (literal, no globs); set [] for pure-packs repos
+    - app
+    - lib
+  public_path: public    # optional, default "public": a package's public API directory
+  inflections: config/initializers/inflections.rb  # optional: Ruby file `load`ed once (it is executed) before the scan, to infer association class names
+  yaml_references:       # optional, default []: YAML files whose values name constants
+    - files: ['config/*_jobs.yml']
+      keys:              # key => patterns of the files that may define the names written under it
+        job:    ['packs/*/public/jobs/**/*.rb']
+        worker: ['packs/*/public/workers/**/*.rb']
+```
+
+Every `sources` entry must match at least one regular file (a directory match does not count; write `config/**/*.rb`,
+not `config`), so drop `Gemfile`, `Rakefile` or the root globs from the sample if your repository has none. Every
+`host` entry you write must be an existing directory (a glob character is reported as unsupported); when `host` is not
+configured the default `app` and `lib` are used and either may be absent. Set `host: []` when a repository has no
+host-owned directories.
+
+What a matched file is depends on its extension, which is the part of its base name after the last dot (a name that
+only starts with a dot, such as `.tool`, has none; `tool.` has one) and is compared case-sensitively:
+
+- `.erb` goes through the ERB skeleton.
+- `.rb .rake .ru .gemspec .builder .jbuilder .thor .rabl`, and the extensions listed in `ruby_extensions` (names
+  without the dot, for example `axlsx` for views the template handler forces to keep that extension), are Ruby.
+  A Ruby extension wins over any shebang. `ruby_extensions` only adds to the list; it cannot make the engine read less.
+- **Any other extension a pattern matches is an error**, one per extension, with the number of files and three example
+  paths, so `.sh`, `.sql`, `.md`, `.haml` and `.slim` can never be skipped by accident: narrow the pattern, add the
+  files to `exclude` (the one deliberate way to accept a blind spot), or list the extension if it is Ruby.
+- A file whose first line is a `#!` naming a foreign interpreter is not Ruby for sure and is left out, with or without
+  an extension (`bin/tool.sh` with `#!/bin/sh`, `script/x.py` with `#!/usr/bin/env python3`). It still counts as a match
+  for its pattern. A shell script without a shebang (a sourced library such as `script/lib.sh`) is still an error;
+  `exclude` it.
+- An extensionless file (a command such as `bin/setup`, `Gemfile`, `Rakefile`) is Ruby unless its first line is such a
+  shebang. The interpreter is the base name of the first word after `#!`; after `env` the options (`-S`, `-i`, ...) and
+  `NAME=value` words are skipped and the next word is the interpreter; it is lower-cased and loses a trailing version
+  (`python3.11` is `python`). The foreign interpreters are a closed list: `sh bash zsh dash ash ksh csh tcsh fish python
+  pypy perl node nodejs deno bun tsx ts-node php lua luajit awk gawk mawk sed expect tclsh osascript pwsh Rscript`.
+  `ruby`, `rails`, `rake`, `rackup`, `bundle` and every other name are Ruby, as are a missing shebang, an empty file and
+  a file that starts with a byte order mark. The line must start at the first byte and is read up to 1024 bytes. A
+  syntax error in an extensionless file with a shebang says which shebang made it Ruby, so a non-Ruby script can be
+  excluded.
+
+The success line counts the files that were left out (`(2 files with a non-Ruby shebang left out)`, only when there are
+some), and `Analysis#left_out` lists them. A package none of whose files is scanned is an error.
+
+Each file is scanned once: when a matched path reaches another matched path through a symlink (a linked file or a linked
+directory, also through a chain), only the real path is scanned; a symlink whose target is not matched is scanned under
+the symlink path, so two links to one unmatched target are scanned twice. A symlink is classified by its own name, but
+its first line is read from its target.
+
+Wildcards in `sources`, `exclude`, `packages` and `files` never match a file or directory whose name starts with a dot;
+an explicit `.name` segment does. Nothing is left unguarded by that: after the scan every package directory and every
+existing host directory is walked once (symlinks are not followed), and a Ruby, ERB, Haml or Slim file in it (dot
+directories included) that is not scanned, not left out and not removed by `exclude` is an error, reported per package
+or host directory with three example paths:
+`packs/b: 12 files are matched by neither boundaries.sources nor boundaries.exclude (packs/b/spec/a_spec.rb, packs/b/spec/b_spec.rb, packs/b/spec/c_spec.rb, ...): widen boundaries.sources or extend boundaries.exclude`
+(`1 file is`, and no `, ...`, when there are three or fewer).
+A file below a nested package counts for the nested package. A symlinked directory in the walk is an error too
+(`packs/a/models/shared: a symlinked directory is not followed (list it in a boundaries.sources pattern or add it to
+boundaries.exclude)`), unless `exclude` matches it (or everything below it, as `shared/**` does) or a pattern reads a file
+through it. A symlink to a Ruby or template file is a file in this rule: it is reported unless `exclude` matches it or its
+target is scanned under its own path, and a dangling link is ignored. Files with other extensions and extensionless
+files are not part of this rule.
+
+**YAML references.** Applications often name classes in YAML (schedules, routing tables, registries), which the Ruby
+scan cannot see. Each `yaml_references` entry has exactly `files` (a non-empty array of patterns, validated like
+`sources`) and `keys`, a mapping from a key to the owner patterns of that key: a non-empty array of patterns, matched
+like `exclude` against the path of the file that defines the name (`packs/*/{public/,}jobs/**/*.rb`; write `**/*.rb` to
+accept any owner). The patterns are required and are not globbed against the repository, so a mistyped one fails every
+name of its key. Every `files` pattern must match at least one regular file, with the same safety checks as `sources`;
+`exclude` applies to these files too (a templated YAML file that cannot be parsed is accepted with `exclude`, and a
+file is parsed once however many entries match it). Files are read with the YAML syntax tree only (no ERB, no object
+loading), and a YAML syntax error is an error with the file and line (with a note that ERB is not evaluated when the
+file contains `<%`).
+
+A **slot** is a mapping pair, at any depth of any document, whose key is a configured key, plain or quoted, with or
+without a leading colon (`job:`, `"job":`, `:job:`). Its value is one constant path (`Billing::Invoice`, optionally
+quoted, tagged or prefixed with `::`) or a list of them, and each name is a reference at the scalar's own line, made
+from the package that contains the YAML file (otherwise the host) and judged by the same rules as any other reference.
+A merge key (`<<: *base`) is read at the anchor, once. Every slot must be readable, so these are errors: a value that is
+not a constant path (other text, a number, a boolean, `~`, an empty value, padded text, a block scalar with any chomping indicator), a mapping, a
+nested list, an alias value or item (aliases are not followed: write the name), an alias used as a mapping key (it could
+hide a configured key), and a configured key that appears in none of the files the entry reads. Only files that are read
+count: when `exclude` removes every file of an entry, each of its keys is reported (drop the entry instead), while a file
+that cannot be read, or a pattern that matches nothing, is reported by itself and the keys are not. A `[]` names nothing.
+Narrow `files` when a broad pattern reaches an unrelated `job:` key.
+
+Names are looked up **exactly**, with no trimming and no lexical scopes, against the constants scanned files own, and
+these are violations: a name no scanned file owns (a typo, a deleted class, a bare namespace, a gem or standard library
+class, a class defined in a file whose name does not match it, or one defined in an excluded file) is
+`is not owned by any scanned file (named under job)`, and a name owned by a file outside the patterns of its key is
+`is defined in packs/b/public/models/widget.rb, outside what job may name (packs/*/{public/,}jobs/**/*.rb)`. A name in
+the right layer is judged by the normal rules as well. To name a gem class, define an application class that inherits
+it. The schema around a slot (the shape of the list, known fields, which combination of keys is valid) is the
+application's to check. A YAML file never owns a constant. A symlinked YAML file follows the same rule as `sources`: it
+is read once, under its real path, when both paths match.
+
+Each package directory holds a `package.yml`:
+
+```yaml
+dependencies:        # required array, may be []
+  - packs/platform
+visible_to:          # optional; absent = visible to every package and the host, [] = visible to nobody else
+  - "."              # "." is the host
+  - packs/orders
+```
+
+**Rules.** A file belongs to the package whose directory prefixes its path (longest prefix wins), otherwise to the
+host. A cross-package reference to a constant another package owns must satisfy all of: the owner lists the
+referencing package in `visible_to` (when it has one), the referencing package lists the owner in `dependencies`, the
+owning file lies under `<package>/<public_path>/`, and the reference does not reopen or mutate the foreign constant
+(`class`, `module`, constant assignment, `const_set`, `remove_const`, and a singleton definition on it: `def Widget.name`,
+`class << Widget`). Nesting is not reopening: a `class` or `module` header that only declares a new class or module inside a foreign namespace (`class Billing::Invoices::Create`, or a
+`module Billing` block whose body holds nothing but class and module headers) adds nothing to the owner's constant and
+is allowed. It is still a reference, so the owner must be a declared, visible dependency and the namespace must be
+public. A header whose body is empty or holds anything besides headers (`def`, `include` or any other call, a constant
+write, `class << self`, `begin`) reopens the constant, and so do constant-path writes, `const_set`, `remove_const`,
+`def Widget.name` and `class << Widget` (`def self.name` and `class << self` name no constant, so they are no reference). Calling a method on a foreign
+constant (`Widget.include(Mixin)`, `class_eval`, `define_method`) is an ordinary reference, not a reopening. Each
+header is judged on its own. The host has no manifest and may use any visible package's public API (without
+reopening it); a package may never reference a host-owned constant or `require` host files. Within a package's
+`<public_path>/`, public inline RBS signatures (public methods, constructors unless `private_class_method :new`, public
+attributes, public constants, `module-self:`, and `class_methods`) cannot expose private types of that package—private
+methods, `private_constant`, instance variables, and method/block bodies remain free to use internal types. Manifest and
+graph problems (missing manifest, unknown key, malformed or duplicate entry, a repeated top-level key, unknown package,
+`.` or self in `dependencies`, a dependency hidden by `visible_to`, dependency cycles), duplicate owners, syntax errors
+in a scanned file (or one nested too deeply to analyze), a `sources` pattern that matches nothing, a matched file with
+an extension that is not read as Ruby, a scanned path that is a broken symlink or leaves the repository, a package none of whose files is scanned, a Ruby or template
+file (or symlinked directory) under a package or host directory that nothing scans or excludes, a `package.yml` that
+is not at the root of a configured package (or is at the repository root) and a `host` entry that names no existing
+directory, and an `inflections` file that is missing, outside the repository or fails to load are errors; they are
+reported together and no references are judged until they are fixed. Besides `boundaries:` a config only needs
+`signature_paths` (`[]` is valid), which the shared config requires. The errors of one file are listed by line.
+
+**Output and exit status.** Errors print as `lint-boundaries: N error(s):` and violations as
+`lint-boundaries: N violation(s):`, each followed by indented lines such as
+`packs/a/models/user.rb:2: Secret is private to packs/b (packs/b/models/secret.rb)` (also `belongs to packs/b, which
+packs/a does not depend on`, `belongs to packs/b, which is not visible to packs/a`, `belongs to the host, which
+packages cannot reference`, `belongs to packs/b and cannot be reopened from packs/a`, `is private to packs/b (...)
+and cannot appear in its public API`, and for names in YAML files `is not owned by any scanned file (named under job)`
+and `is defined in <path>, outside what job may name (<patterns>)`), on stderr with exit status 1; one reference that breaks several rules prints one
+line per rule. A clean run prints `lint-boundaries: N cross-package references respect the boundaries of M packages` on
+stdout and exits 0. To fix a violation, move the constant under `<package>/<public_path>/`, add the package to
+`dependencies`, add the referencing package to the owner's `visible_to`, expose a public type in public signatures, or
+stop referencing/reopening the constant (declare a new class or module under the foreign namespace instead of adding
+members to it).
+
+**Coming from Packwerk.** `package.yml` accepts only `dependencies` and `visible_to`; delete `enforce_dependencies`,
+`enforce_privacy`, `enforce_visibility`, `public_path` and `metadata` (enforcement is always on, and the public
+directory is the single `boundaries.public_path`, default `public`, not Packwerk's `app/public`). A `package.yml` at
+the repository root, or in any directory that is not matched by `packages` and lies above a scanned file, is an error:
+delete it, add a pattern for the directory (nested packages are supported), or `exclude` the files below it.
+`package_todo.yml` files are never read: fix or declare every violation instead of deferring it. `visible_to` differs
+from packwerk-extensions: there is no `enforce_visibility` switch, an absent key means visible to everyone, `.` means
+the host, and a package that depends on one hiding itself from it is a manifest error.
+
+| `packwerk.yml` | steep-kit |
+| --- | --- |
+| `package_paths` | `boundaries.packages` |
+| `include` | `boundaries.sources` (required; every pattern must match a file) |
+| `exclude` | `boundaries.exclude` (also removes files from the coverage walk and from `yaml_references`) |
+| `custom_associations` | not supported: `belongs_to`, `has_one`, `has_many` and `has_and_belongs_to_many` are inferred |
+| `inflections`, autoload-based constant resolution | `boundaries.inflections` loads a Ruby file for association class names; constants are owned by the file that defines them, so there are no autoload roots to list |
+| `cache` | not needed |
+| `parallel` | not needed |
+
+A first run lists every violation at once, ordered by path and line, and nothing is deferred to a todo file: each one
+is fixed, declared in a manifest, or deliberately excluded. Ownership comes from what files define, not from autoload
+roots, so a namespace spread over many files has no owner and files outside packages and `host` directories own
+nothing. Expect configuration errors first (patterns that match nothing, Ruby files nothing scans, extensions that are
+not read); they stop judging until they are fixed.
+
+**Ownership.** Only `.rb` files inside a package or a `host` directory own constants (rake tasks and templates never
+do). A file canonically owns the constant it defines whose last name matches the file name (ignoring case and
+underscores), preferring the one whose namespace matches the most directory names. It also owns non-canonical constant
+writes (`Data.define`, `Struct.new`, `Class.new`, value constants), subclassed classes (`class CustomError <
+StandardError`), and leaf classes or modules nested inside a canonically owned namespace (so private constants or
+helpers added under a public namespace stay private to their defining file). Nesting a new class under a namespace
+another file owns does not change who owns it. Files outside packages and `host`
+directories (config, bin, scripts, root files, ERB) mention constants but never own them, so reopening a gem class in
+`config/` does not give the host that class; the same applies to bare top-level reopenings (`class String` in
+`lib/core_ext/string_ext.rb`) whose file name does not match the reopened class. A file named after the class it
+reopens (`lib/core_ext/string.rb` with `class String`) still owns it, so name such a file differently (`string_ext.rb`).
+Namespaces no file is named after (a bare `module Billing` spread over many files) have no owner and are not references.
+
+**What counts as a reference.** Constant reads and paths, superclasses (including `class Foo < Foo` resolving to the
+outer `Foo`), `include` and friends, class and module headers that nest inside or reopen another file's constant,
+constant-path writes that define inside it, singleton definitions on it (`def Widget.name`, `class << Widget`), `class_name:` and `source_type:` string or symbol literals (symbol or string keys),
+`'X::Y'.constantize` / `.safe_constantize` and `ActiveSupport::Inflector.constantize` literals (always resolved from
+top-level `Object`), constant paths named by the configured keys of YAML files (`yaml_references`, looked up exactly),
+literal `const_get` / `const_defined?` / `const_set` / `remove_const` / `safe_const_get` calls (including on a constant
+receiver such as `Shop.const_get(:Secret)`; a `constantize` receiver or `const_get` argument with surrounding
+whitespace or a trailing newline, a heredoc included, is read after `strip`), inferred `belongs_to` / `has_one` / `has_many` /
+`has_and_belongs_to_many` classes (including string names, `with_options` blocks, and `source:` on `through:`
+associations; inference needs ActiveSupport in the bundle, and meeting an association without it is an error),
+inline RBS type names (`# @rbs`, `#:`, `#[...]`), and `require_relative` and plain `require` calls crossing package or
+host boundaries. A plain `require 'x/y'` (no leading `.` or `/`, no `..`, with or without `.rb`) is resolved the way
+Ruby does, under the `lib` roots only: `lib` at the repository root and `<package>/lib` and `<package>/<public_path>/lib`
+of every package. It names every existing `<root>/x/y.rb` inside the repository (several matches give several
+references; a host file counts only inside a configured `host` directory); no match is a gem or the standard library and
+is ignored. `require 'lib/foo'` is not looked up from the repository root, because Ruby does not do that.
+
+Names resolve like Ruby's lexical lookup: at each enclosing scope (innermost to top level), the full written path is
+tried and then trimmed from the right; a constant defined in the same file in a closer scope is local and stops lookup
+before falling through to outer scopes. ERB templates are scanned through a position-preserving
+Ruby skeleton; a tag that never closes is a syntax error, and a `class` or constant assignment directly inside a tag is
+one too (the skeleton is a method body).
+
+**What it cannot see.** Dynamic reflection beyond literal names (`send`, interpolated names, `.classify`, `.camelize`,
+runtime variables), constants reached only through inheritance or `include` (a reference to `Child::CONST` that Ruby
+resolves in a parent is attributed to `Child`), bare top-level classes with no superclass in a file whose name does not
+match them, a gem or standard library constant named in YAML (reported as not owned), a class defined in a file whose
+name does not match it (not owned, so not nameable in YAML), YAML or other data files (except the keys listed in
+`yaml_references`), `polymorphic: true` associations (unless `source_type:` or `class_name:` names a class), type names
+inside `# @rbs!` blocks, in `@rbs inherits` and in `@rbs generic` bounds, a polyglot script whose first line is
+`#!/bin/sh` and that then runs `exec ruby` (it is left out, and counted), a `require` that reaches a repository file
+through a load path other than a `lib` root, and extensionless files inside packages that no pattern matches (only Ruby
+and template extensions are checked for coverage). Nothing is skipped silently except these.
+
+Programmatic access: `SteepKit::Boundaries.analyze(config)` returns an `Analysis` with `errors`, `violations`, every
+resolved `references` entry (path, line, constant, kind, from and to package, owner path, public?, and for YAML names
+the `key` and the `allowed` patterns, nil for other references), `files` (the scanned files) and `left_out` (the matched
+files left out because of a foreign shebang). `ok?` is true when `errors` and `violations` are both empty; check it,
+because `violations` and `references` are empty whenever `errors` is not. A header that only nests a new class or module
+under a foreign namespace has kind `:nesting`; headers that reopen it, constant writes, `const_set`, `remove_const` and
+singleton definitions (`def Widget.name`, `class << Widget`) have kind `:definition` (`reopening?` is true only for
+those). A constant named in a YAML file has kind `:yaml`; a name nothing owns appears only as a violation. Violations
+carry a `reason` (`:host`, `:not_visible`, `:undeclared`, `:private`, `:reopening`, `:public_api_leak`, and for YAML
+`:unknown_name` and `:wrong_owner`) and, for YAML names, the `key`.
 
 ---
 

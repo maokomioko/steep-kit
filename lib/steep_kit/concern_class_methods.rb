@@ -17,14 +17,46 @@ module SteepKit
     CONCERN_TYPE_NAMES = CONCERN_NAMES.to_set { |name| RBS::TypeName.parse(name) }.freeze
     CLASS_METHODS_NAME = RBS::TypeName.parse('ClassMethods').freeze
 
-    LocationRef = Data.define(:location)
+    class LocationRef
+      attr_reader :location
 
-    SyntheticModuleNode = Data.define(:call_node) do
+      def initialize(location)
+        @location = location
+        freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && location == other.location
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, location].hash
+      end
+    end
+
+    class SyntheticModuleNode
+      attr_reader :call_node
+
+      def initialize(call_node)
+        @call_node = call_node
+        freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && call_node == other.call_node
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, call_node].hash
+      end
+
       def location = call_node.location
       def constant_path = LocationRef.new(call_node.message_loc || call_node.location)
       def child_nodes = [call_node.block.body].compact
       def compact_child_nodes = child_nodes
-      def each_child_node(&block) = child_nodes.each(&block)
+      def each_child_node(&) = child_nodes.each(&)
     end
 
     # Index of Ruby-declared ActiveSupport::Concern modules in an RBS::Environment
@@ -82,6 +114,7 @@ module SteepKit
         def resolve_extensions(concerns, environment, resolver)
           deps = concerns.to_h { |name| [name, direct_concern_includes(environment.class_decls[name], concerns, resolver)] }
           own = concerns.to_h { |name| [name, class_methods_module(environment, name)] }
+
           concerns.each_with_object({}) do |name, map|
             expanded = expand_extensions(name, deps, own)
             map[name] = expanded if expanded.any?
@@ -92,6 +125,7 @@ module SteepKit
           queue = [root]
           visited = Set.new([root])
           result = []
+
           while (current = queue.shift)
             result << own[current] if own[current]
             deps.fetch(current, []).each { |dep| queue << dep if visited.add?(dep) }
@@ -140,6 +174,7 @@ module SteepKit
         def class_methods_module(environment, concern_name)
           target = RBS::TypeName[concern_name.to_namespace, :ClassMethods]
           entry = environment.class_decls[target]
+
           target if entry.is_a?(RBS::Environment::ModuleEntry) && entry.type_params.empty?
         end
       end
@@ -174,6 +209,7 @@ module SteepKit
 
       synthetic = SyntheticModuleNode.new(node)
       decl = RBS::AST::Ruby::Declarations::ModuleDecl.new(buffer, CLASS_METHODS_NAME, synthetic)
+
       current_module.members << decl
       visit_class_or_module_body(decl, synthetic)
     end

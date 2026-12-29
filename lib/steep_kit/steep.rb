@@ -22,6 +22,7 @@ module SteepKit
   module Steep
     def self.setup(root:, path: nil, stderr: $stderr)
       Encoding.default_external = Encoding::UTF_8
+
       config = Config.load(root:, path:)
       install_patches!(config.steep, stderr:)
       config

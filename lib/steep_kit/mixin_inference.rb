@@ -64,7 +64,12 @@ module SteepKit
     end
 
     def extended?(members, module_name)
-      mixes_in?(members, name_forms(module_name), RBS::AST::Members::Extend, RBS::AST::Ruby::Members::ExtendMember)
+      mixes_in?(
+        members,
+        name_forms(module_name),
+        RBS::AST::Members::Extend,
+        RBS::AST::Ruby::Members::ExtendMember
+      )
     end
 
     def includes_known_mixin?(members)

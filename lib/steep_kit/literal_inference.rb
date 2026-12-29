@@ -96,8 +96,10 @@ module SteepKit
 
     def record_lookup_type(node)
       record = record_type_for(node.receiver) or return
+
       args = node.arguments&.arguments || []
       field_type = lookup_record_field(record, node.name, args) or return
+
       return field_type.to_s if args.size == 1
 
       fallback = infer(args[1]) or return
@@ -114,6 +116,7 @@ module SteepKit
 
     def record_keys_call_type(node)
       record = record_type_for(node.receiver) or return
+
       args = node.arguments&.arguments || []
       return if args.empty? || !args.all?(Prism::SymbolNode)
 
@@ -126,11 +129,13 @@ module SteepKit
     def record_values_at(record, keys)
       types = keys.map { |key| record.fields[key]&.to_s }
       element = format_union(types) unless types.any?(nil)
+
       "::Array[#{element}]" if element
     end
 
     def record_merge_type(node)
       record = record_type_for(node.receiver) or return
+
       args = node.arguments&.arguments || []
       return if args.empty?
 
@@ -146,6 +151,7 @@ module SteepKit
 
     def record_values_type(node)
       record = record_type_for(node.receiver) or return
+
       element = record_values_union(record)
       "::Array[#{element}]" if element
     end
@@ -194,6 +200,7 @@ module SteepKit
 
       types = node.elements.flat_map { |element| array_element_types(element) }
       element = format_union(types) unless types.any?(nil)
+
       "::Array[#{element}]" if element
     end
 
@@ -247,6 +254,7 @@ module SteepKit
     def generic_hash_type(node)
       keys = union(node.elements.map(&:key))
       values = union(node.elements.map(&:value))
+
       "::Hash[#{keys}, #{values}]" if keys && values
     end
 

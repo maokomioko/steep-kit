@@ -53,7 +53,9 @@ module SteepKitBenchmark
         **message
       }
       content = JSON.generate(envelope)
+
       @input.write("Content-Length: #{content.bytesize}\r\n\r\n#{content}")
+
       @input.flush
     end
 
@@ -62,8 +64,10 @@ module SteepKitBenchmark
 
       headers = []
       headers << @output.readline.strip until headers.last == ''
+
       length = headers.find { |line| line.start_with?('Content-Length:') }.split.last.to_i
       message = JSON.parse(@output.read(length))
+
       handle(message)
 
       message
@@ -110,6 +114,7 @@ module SteepKitBenchmark
     def finish(connection)
       connection.request('shutdown')
       connection.notify('exit')
+
       raise 'Language server exited unsuccessfully' unless @waiter.value.success?
 
       @error_reader.join
@@ -137,6 +142,7 @@ module SteepKitBenchmark
         sample_every: 10,
         timeout: 180
       }
+
       OptionParser.new do |parser|
         parser.on('--root PATH') { |path| File.realpath(path) }
         parser.on('--library PATH') { |path| File.realpath(path) }
@@ -159,8 +165,10 @@ module SteepKitBenchmark
 
     def run
       Pathname(@options.fetch(:output)).dirname.mkpath
+
       audit = @options.fetch(:output).sub(/\.json\z/, '')
       @options[:sample_path] = "#{audit}.memory.jsonl"
+
       @options[:target] = @path.to_s
       File.write(@options[:sample_path], '')
       LanguageServer.new(@options, "#{audit}.stderr.log").open { |connection| session(connection) }
@@ -176,9 +184,11 @@ module SteepKitBenchmark
     def configure_source
       $LOAD_PATH.unshift(@options.fetch(:library))
       require 'steep_kit'
+
       root = Pathname(@options.fetch(:root))
       config = SteepKit::Config.load(root:)
       relative = @options[:file] || SteepKit::SourceFiles.new(root:).expand(config.checked_paths).first
+
       @path = root.join(relative).expand_path
       abort('The edited source must be inside the root') unless SteepKit::Paths.within?(@path, root)
 
@@ -193,9 +203,12 @@ module SteepKitBenchmark
         rootUri: root_uri,
         capabilities: { window: { workDoneProgress: true } }
       }
+
       connection.request('initialize', params)
+
       connection.wait_progress
       connection.notify('initialized', {})
+
       started = monotonic
       document = {
         uri: @uri,
@@ -204,7 +217,9 @@ module SteepKitBenchmark
         text: @original
       }
       params = { textDocument: document }
+
       connection.notify('textDocument/didOpen', params)
+
       connection.wait_progress
       hover(connection)
       @warmup = monotonic - started
@@ -224,7 +239,9 @@ module SteepKitBenchmark
         textDocument: document,
         contentChanges: [{ text: }]
       }
+
       connection.notify('textDocument/didChange', params)
+
       connection.wait_progress
       hover(connection)
       warn "LSP: #{index + 1}/#{@options[:cycles]} edits" if ((index + 1) % @options[:sample_every]).zero?

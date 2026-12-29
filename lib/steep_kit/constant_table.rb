@@ -10,7 +10,26 @@ module SteepKit
   class ConstantTable
     # scope: enclosing names, compact paths split (`class A::B` -> A, B);
     # nesting: headers as written (`A::B`), which rubydex resolves from.
-    Entry = Data.define(:qualified_name, :value_node, :scope, :nesting)
+    class Entry
+      attr_reader :qualified_name, :value_node, :scope, :nesting
+
+      def initialize(qualified_name:, value_node:, scope:, nesting:)
+        @qualified_name = qualified_name
+        @value_node = value_node
+        @scope = scope
+        @nesting = nesting
+        freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && [qualified_name, value_node, scope, nesting] == [other.qualified_name, other.value_node, other.scope, other.nesting]
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, qualified_name, value_node, scope, nesting].hash
+      end
+    end
 
     ANNOTATION = /\A#:\s+(?<type>.+)/
 
@@ -64,13 +83,20 @@ module SteepKit
 
     def qualify(node, scope)
       type_name = LiteralInference.constant_type_name(node) or return
+
       names = [*type_name.namespace.path, type_name.name].map(&:to_s)
       type_name.absolute? ? names : scope + names
     end
 
     # Ruby evaluates the value in the enclosing scope, even for an absolute name.
     def record(node, path, scope, nesting)
-      entry = Entry.new(qualified_name: "::#{path.join('::')}", value_node: node.value, scope:, nesting:)
+      entry = Entry.new(
+        qualified_name: "::#{path.join('::')}",
+        value_node: node.value,
+        scope:,
+        nesting:
+      )
+
       @entries[node.location.start_offset] = entry
       @entries_by_name[entry.qualified_name] = entry
     end

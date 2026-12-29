@@ -5,6 +5,7 @@ RSpec.describe SteepKit::ImplicitNamespaces do
     env = env.resolve_type_names if incremental
     added = ruby_sources.each_with_index.map { |content, index| parse_ruby("app_#{index}.rb", content) }
     added.each { |source| env.add_source(source) }
+
     only = incremental ? Set.new(added.flat_map(&:declarations)).compare_by_identity : nil
     env.resolve_type_names(only:)
   end
@@ -12,6 +13,7 @@ RSpec.describe SteepKit::ImplicitNamespaces do
   def parse_rbs(name, content)
     buffer = RBS::Buffer.new(name:, content:)
     _, directives, decls = RBS::Parser.parse_signature(buffer)
+
     RBS::Source::RBS.new(buffer, directives, decls)
   end
 

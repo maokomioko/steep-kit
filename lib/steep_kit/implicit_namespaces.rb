@@ -22,6 +22,7 @@ module SteepKit
         declarations = names.map { |name| RbsBuilder.module_decl(name, []) }
         buffer = RBS::Buffer.new(name: BUFFER_NAME, content: RbsBuilder.write(declarations))
         _, directives, located = RBS::Parser.parse_signature(buffer)
+
         @environment.add_source(RBS::Source::RBS.new(buffer, directives, located))
       end
 
@@ -42,6 +43,7 @@ module SteepKit
 
         full_name = qualify(type_name, prefix)
         add_ancestors(full_name, candidates)
+
         inner_prefix = full_name.to_namespace
         decl.members.each { |member| collect_parents(member, inner_prefix, candidates) } if decl.respond_to?(:members)
       end
@@ -59,6 +61,7 @@ module SteepKit
 
         first = type_name.namespace.path.first || type_name.name
         base = lexical_base(first, prefix)
+
         type_name.with_prefix(base)
       end
 
@@ -68,6 +71,7 @@ module SteepKit
           scope = RBS::Namespace[segments.take(depth), true]
           return scope if @environment.constant_entry(RBS::TypeName[scope, first])
         end
+
         prefix
       end
 

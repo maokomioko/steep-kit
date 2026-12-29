@@ -13,16 +13,18 @@ module SteepKit
     REQUIRED_KEYS = %i[signature_paths].freeze
     OPTIONAL_KEYS = %i[
       checked_paths exclude_paths projected_root libraries gem_signatures emit_path
-      projections checks steep mixins superclasses rbs_rails
+      projections checks steep mixins superclasses rbs_rails boundaries
     ].freeze
     OPTION_KEYS = %i[
       config_path exclude_paths libraries gem_signatures emit_path
-      projections checks steep mixins superclasses rbs_rails
+      projections checks steep mixins superclasses rbs_rails boundaries
     ].freeze
 
     GEM_SIGNATURE_KEYS = %i[gem path].freeze
 
-    GemSignature = Data.define(:gem, :path) do
+    class GemSignature
+      attr_reader :gem, :path
+
       def self.parse_all(raw)
         return [].freeze if raw.nil?
         raise Error, 'gem_signatures must be an array' unless raw.is_a?(Array)
@@ -47,6 +49,7 @@ module SteepKit
 
         gem = validate_gem(entry[:gem])
         path = validate_path(entry.fetch(:path, "sig/#{gem}.rbs"))
+
         new(gem:, path:)
       end
 
@@ -63,11 +66,42 @@ module SteepKit
         Pathname(path).cleanpath.to_s.freeze
       end
       private_class_method :parse, :parse_mapping, :validate_gem, :validate_path
+
+      def initialize(gem:, path:)
+        @gem = gem
+        @path = path
+        freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && gem == other.gem && path == other.path
+      end
+      alias eql? ==
+
+      def hash
+        [gem, path].hash
+      end
     end
 
-    attr_reader :root, :config_path, :signature_paths, :checked_paths, :donor_paths, :projected_root,
-                :signature_patterns, :checked_patterns, :exclude_patterns, :exclude_paths, :libraries,
-                :gem_signatures, :emit_path, :projections, :checks, :steep, :rbs_rails, :conventions
+    attr_reader :root,
+                :config_path,
+                :signature_paths,
+                :checked_paths,
+                :donor_paths,
+                :projected_root,
+                :signature_patterns,
+                :checked_patterns,
+                :exclude_patterns,
+                :exclude_paths,
+                :libraries,
+                :gem_signatures,
+                :emit_path,
+                :projections,
+                :checks,
+                :steep,
+                :rbs_rails,
+                :boundaries,
+                :conventions
 
     class << self
       attr_reader :current
@@ -89,7 +123,6 @@ module SteepKit
 
     def self.locate(root:)
       root = Pathname(root).expand_path
-
       CONFIG_FILES.map { |relative| root.join(relative) }.find(&:file?)
     end
 
@@ -97,6 +130,7 @@ module SteepKit
       root = Pathname(root).expand_path
       file = resolve_config_file(root, path)
       attributes = YAML.safe_load(file.read(encoding: 'UTF-8'), symbolize_names: true)
+
       validate_document!(attributes, file)
 
       config = new(root:, config_path: Paths.relative_within(file, root), **attributes)
@@ -180,6 +214,7 @@ module SteepKit
       @checks = Settings::Checks.parse(options[:checks])
       @steep = Settings::Steep.parse(options[:steep])
       @rbs_rails = Settings::RbsRails.parse(options[:rbs_rails])
+      @boundaries = Settings::Boundaries.parse(options[:boundaries])
       @conventions = Conventions.parse(mixins: options[:mixins], superclasses: options[:superclasses])
     end
 
@@ -222,6 +257,7 @@ module SteepKit
 
     def resolve_gem_signature(entry, specs)
       spec = specs[entry.gem] or raise Error, "gem_signatures gem is not loaded: #{entry.gem}"
+
       target = Pathname(spec.full_gem_path).join(entry.path)
       raise Error, "gem_signatures path does not exist: #{target}" unless target.exist?
 
@@ -253,6 +289,7 @@ module SteepKit
     def apply_donors(target, group_name)
       donor_list = @donor_paths
       ignored = (@checked_paths + @exclude_paths).uniq
+
       target.group(group_name) do
         donor_list.each { |path| check path, inline: true }
         ignored.each { |path| ignore path, inline: true }

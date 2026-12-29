@@ -3,6 +3,55 @@
 All notable changes to `steep-kit` are documented here, focusing on what changed and the problems driving each
 release.
 
+## Unreleased
+
+Strict package boundaries without Packwerk.
+
+- **`steep-kit lint-boundaries` and the `boundaries:` section:** modular monoliths can now enforce declared
+  dependencies, public APIs, `visible_to` visibility, non-reopening of foreign constants (declaring a new class or
+  module inside a foreign namespace is nesting and stays allowed with a declared dependency on a public namespace;
+  adding members to the constant, or an empty reopening, is not), and public inline-RBS API
+  encapsulation (no private types leaking in public signatures) from plain `package.yml` files, with no app boot and no
+  autoload-root list to keep in sync. A Prism scan resolves every constant a file mentions (including superclasses,
+  reopened classes and singleton definitions on foreign constants (`def Widget.name`, `class << Widget`), inline RBS `# @rbs`/`#:`/`#[...]` type annotations, `class_name:`/`source_type:`, `constantize` and
+  `const_get`/`const_set` literals (symbols included, surrounding whitespace stripped), inferred associations
+  including `with_options` and `through:`/`source:`, cross-package `require_relative`/`require`, and ERB templates) to the file that owns it, using what files define.
+  Pure-packs repositories with no host code can set `host: []`. Everything is strict by construction: manifest and graph
+  mistakes, dependency cycles, duplicate owners, unparsable files, source patterns that match no file (a directory does
+  not count), unscanned packages, misspelled `host` entries and unreadable or escaping sources/manifests/inflections are
+  errors, and any violation exits non-zero. Packwerk users: `package.yml` accepts only `dependencies` and `visible_to`,
+  and `package_todo.yml` is not read (see the README).
+- **Which files are read:** `.erb` is the ERB skeleton; `.rb .rake .ru .gemspec .builder .jbuilder .thor .rabl` and the
+  extensions of the new `boundaries.ruby_extensions` are Ruby; any other extension a `sources` pattern matches is an
+  error, aggregated per extension with a count and three example files, so `.sh`, `.sql`, `.md`, `.haml` or `.slim`
+  cannot be skipped by accident (narrow the pattern, `exclude` them, or list the extension). A file whose first line is
+  a shebang naming a foreign interpreter (`sh`, `bash`, `python`, `node`, ... a closed list, `env` and its options
+  understood) is left out, with or without an extension, and counted in the success line and in `Analysis#left_out`;
+  an extensionless file with any other shebang (`ruby`, `rails`, `rake`, `bundle`, ...) or none is Ruby, and a syntax
+  error in it names the shebang. A file reached through a symlink (file or directory) that is also matched is scanned
+  once under the real path; a symlinked YAML file in `yaml_references` follows the same rule.
+- **Coverage:** every Ruby, ERB, Haml or Slim file under a package or host directory must be scanned, left out or
+  excluded (a symlink to such a file counts as one), and a symlinked directory there must be read through a pattern or excluded; otherwise the run fails with
+  one error per package or host directory (dot directories included). The default `app` and `lib` host entries may be
+  absent; a host entry you write must exist.
+- **Stray manifests:** a `package.yml` at the repository root, or in a directory above a scanned file that no
+  `boundaries.packages` pattern matches, is an error instead of being ignored.
+- **YAML references:** `boundaries.yaml_references` (`files` patterns plus `keys`, a mapping of key to owner
+  patterns) makes the constant paths written under those keys in YAML files (schedules, routing tables, registries)
+  references of kind `:yaml`, judged like any other reference from the package that contains the file, or the host.
+  Names are resolved exactly (no trimming) against what scanned files own: a name nothing owns and a name defined
+  outside the patterns of its key are violations. A value that is not a constant path, an alias, an alias used as a key,
+  a configured key that appears nowhere, patterns that match nothing and YAML syntax errors are errors. `:job:` keys
+  are read, merge keys at the anchor, and `exclude` applies to YAML files.
+- **`require` and other checks:** a plain `require 'x/y'` is resolved under the `lib` roots (`lib`, `<package>/lib`,
+  `<package>/<public_path>/lib`), never against the repository root; a repeated top-level key in `package.yml`, a file
+  nested too deeply to analyze and a failing `boundaries.inflections` file (loaded once, before the scan, with the
+  first line of its error only) are errors; the errors of one file are listed by line. `Analysis#ok?` is true when
+  there are no errors and no violations.
+- **Gate integration:** `steep-kit` runs the check right after the RBS collection step when `boundaries:` is
+  configured; set `checks.lint_boundaries: false` to skip it. `SteepKit::Boundaries.analyze(config)` exposes the
+  errors, violations and resolved references for scripts.
+
 ## 0.2.1 (2026-12-28)
 
 Follow-up fix for `ActiveSupport::Concern` files included in `checked_paths`.

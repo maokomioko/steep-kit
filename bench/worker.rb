@@ -24,6 +24,7 @@ module SteepKitBenchmark
 
     def run
       status = public_send(@options.fetch('mode').tr('-', '_'))
+
       save_report
 
       @rows.any? { |row| row[:result] == :failed } ? 1 : status
@@ -39,6 +40,7 @@ module SteepKitBenchmark
       inline = measure('inline') { SteepKit::LintInline.new.run(project.analyses) }
       constants = measure('constants') { SteepKit::LintConstantAccess.new(config: @config).run(project.analyses) }
       projection = measure('projection') { SteepKit::ProjectTypes.new(config: @config).call(project:, check: true) }
+
       memory('pipeline')
 
       statuses = [collection, inline, constants, projection]
@@ -64,6 +66,7 @@ module SteepKitBenchmark
     def steep
       group = @config.steep.fast_group
       arguments = ['--validate=skip']
+
       arguments.unshift("--group=#{group}") if group
       run_steep(arguments)
     end
@@ -89,6 +92,7 @@ module SteepKitBenchmark
     def pipeline_project
       analyses = measure('sources') { SteepKit::SourceFiles.new(root: @root).analyses(@config.signature_paths) }
       @rows << { sources: analyses.size }
+
       kinds = measure('signature_kinds') { SteepKit::SignatureKinds.new(root: @root, projected_root: @config.projected_root).call }
 
       SteepKit::Project.new(analyses, signature_kinds: kinds)
@@ -102,6 +106,7 @@ module SteepKitBenchmark
 
     def run_steep(arguments)
       install_worker_metrics
+
       argv = ['check', '--no-daemon', '-j', @options.fetch('jobs').to_s, *arguments]
       measure('steep') { Steep::CLI.new(argv:, stdout: $stdout, stderr: $stderr, stdin: $stdin).run }
     end
@@ -110,6 +115,7 @@ module SteepKitBenchmark
       profile = @options['profile']
       require 'stackprof' if profile
       FileUtils.mkdir_p(profile) if profile
+
       directory = File.dirname(@options.fetch('result_path'))
       Steep::Server::TypeCheckWorker.prepend(worker_metrics(directory, profile))
     end
@@ -117,7 +123,7 @@ module SteepKitBenchmark
     def worker_metrics(directory, profile)
       Module.new do
         define_method(:run) do
-          metrics = SteepKitBenchmark::Metrics.new
+          metrics = ::SteepKitBenchmark::Metrics.new
           if profile
             StackProf.run(mode: :cpu, interval: 1000, raw: true, out: File.join(profile, "steep-#{Process.pid}.dump")) { super() }
           else
@@ -131,14 +137,19 @@ module SteepKitBenchmark
 
     def run_watch_benchmark(root)
       copy_watch_sources(root)
+
       config = SteepKit::Config.load(root:)
       paths = SteepKit::SourceFiles.new(root:).expand(config.signature_paths)
       generator = SteepKit::Generate.new(config:)
+
       measure('watch/cold') { generator.call }
+
       path = root.join(paths.first)
       original = path.binread
+
       watch_cycles(generator, path, original, edit: false)
       watch_cycles(generator, path, original, edit: true)
+
       @rows << { cached_sources: paths.size, projected_sha256: projected_digest(root, config.projected_root) }
     end
 

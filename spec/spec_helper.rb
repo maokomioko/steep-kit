@@ -8,6 +8,7 @@ Dir[File.join(__dir__, 'support', '**', '*.rb')].each { |file| require file }
 
 RSpec.configure do |config|
   config.include FixtureHelper
+  config.include BoundariesHelper
   config.order = :random
   config.after { SteepKit::Config.install(nil) }
 end

@@ -5,6 +5,7 @@ require_relative 'emit'
 require_relative 'error'
 require_relative 'fast'
 require_relative 'generate'
+require_relative 'lint_boundaries'
 require_relative 'rbs_rails_regen'
 require_relative 'version'
 require_relative 'watch'
@@ -27,6 +28,7 @@ module SteepKit
       when 'watch' then watch(argv)
       when 'fast' then fast(argv)
       when 'rbs-rails' then rbs_rails(argv)
+      when 'lint-boundaries' then lint_boundaries(argv)
       when '-v', '--version' then version
       when '-h', '--help' then help
       else error("unknown command: #{@command}")
@@ -45,8 +47,10 @@ module SteepKit
       return usage("#{PROGRAM} generate — write projected RBS files") if help?(argv)
 
       reject_arguments!(argv)
+
       config = Config.load(root: @root)
       @stdout.puts("#{PROGRAM} generate: #{config.projected_root} #{Generate.new(config:).call}")
+
       0
     end
 
@@ -79,6 +83,17 @@ module SteepKit
       0
     end
 
+    def lint_boundaries(argv)
+      return usage("#{PROGRAM} lint-boundaries — check package boundaries (dependencies, privacy, visibility) from `boundaries:`") if help?(argv)
+
+      reject_arguments!(argv)
+
+      config = Config.load(root: @root)
+      raise Error, 'boundaries is not configured in the steep-kit config' unless config.boundaries
+
+      LintBoundaries.new(config:, stdout: @stdout, stderr: @stderr).run
+    end
+
     def version
       @stdout.puts("#{PROGRAM} #{VERSION}")
       0
@@ -104,14 +119,15 @@ module SteepKit
     end
 
     def help
-      @stdout.puts("Usage: #{PROGRAM} [generate | emit [options] | watch | fast [options] [paths...] | rbs-rails [Model ...]]")
-      @stdout.puts('  no command: run enabled gate checks (RBS collection, inline lint, shadowed types, record keys, projected freshness)')
+      @stdout.puts("Usage: #{PROGRAM} [generate | emit [options] | watch | fast [options] [paths...] | rbs-rails [Model ...] | lint-boundaries]")
+      @stdout.puts('  no command: run enabled gate checks (RBS collection, package boundaries, inline lint, shadowed types, record keys, projected freshness)')
       0
     end
 
     def error(message)
       prefix = [PROGRAM, @command].compact.join(' ')
       @stderr.puts("#{prefix}: #{message}")
+
       1
     end
   end

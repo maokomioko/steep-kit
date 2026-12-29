@@ -29,6 +29,7 @@ module SteepKit
           namespaces.concat(namespace_names(name)) if declarations.any?
           declarations
         end
+
         add_source(missing_namespaces(namespaces) + reopenings)
       end
 
@@ -45,6 +46,7 @@ module SteepKit
 
         inferred = inferred_for(name, members, super_class)
         declarations = inferred.any? ? [reopening(entry, name, inferred)] : []
+
         declarations.concat(nested_reopenings(name, members, super_class))
       end
 
@@ -66,6 +68,7 @@ module SteepKit
       def nested_class_reopening(namespace_name, rule)
         name = RBS::TypeName[namespace_name.to_namespace, rule.name]
         entry = environment.constant_entry(name)
+
         case entry
         when nil then MixinInference.nested_class_decl(rule, name)
         when RBS::Environment::ClassEntry, RBS::Environment::ModuleEntry
@@ -92,6 +95,7 @@ module SteepKit
         members = resolved_members(entry)
         includes = rule.includes.reject { |mod| MixinInference.included?(members, mod) }.map { |mod| RbsBuilder.include_member(mod) }
         extends = rule.extends.reject { |mod| MixinInference.extended?(members, mod) }.map { |mod| RbsBuilder.extend_member(mod) }
+
         includes + extends
       end
 
@@ -152,6 +156,7 @@ module SteepKit
 
         buffer = RBS::Buffer.new(name: BUFFER_NAME, content: RbsBuilder.write(declarations))
         _, directives, located_declarations = RBS::Parser.parse_signature(buffer)
+
         environment.add_source(RBS::Source::RBS.new(buffer, directives, located_declarations))
       end
     end

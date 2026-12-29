@@ -62,6 +62,7 @@ RSpec.describe SteepKit::SignatureOnly do
   def run_steep(files, arguments)
     lib = File.expand_path('../../../lib', __dir__)
     command = [RbConfig.ruby, '-I', lib, Gem.bin_path('steep', 'steep'), 'check', '--no-daemon', '-j', '1', *arguments]
+
     with_fixture(files) { |root| Open3.capture3(*command, chdir: root) }
   end
 

@@ -25,7 +25,25 @@ module SteepKit
       concern_scopes sti_relation_methods dedupe_methods
     ].freeze
 
-    Result = Data.define(:rbs, :rewritten, :annotated)
+    class Result
+      attr_reader :rbs, :rewritten, :annotated
+
+      def initialize(rbs:, rewritten:, annotated:)
+        @rbs = rbs
+        @rewritten = rewritten
+        @annotated = annotated
+        freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && [rbs, rewritten, annotated] == [other.rbs, other.rewritten, other.annotated]
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, rbs, rewritten, annotated].hash
+      end
+    end
 
     def initialize(model, settings: Config.rbs_rails_settings, scopes: nil, **overrides)
       @model = model
@@ -36,6 +54,7 @@ module SteepKit
     def call(rbs)
       lines = rbs.lines
       rewritten = rewrite_overrides(lines)
+
       lines = inject_concern_scopes(lines) if @settings.concern_scopes
       lines = inject_sti_relation_methods(lines) if @settings.sti_relation_methods
       lines = dedupe_method_lines(lines) if @settings.dedupe_methods
@@ -77,6 +96,7 @@ module SteepKit
     def override_method_type(source, override)
       method_type = RBS::Parser.parse_method_type(source)
       column_type = method_type.type.return_type
+
       replacement = override_type(column_type, override) or return source
 
       method_type.update(type: method_type.type.map_type { |type| type == column_type ? replacement : type }).to_s
@@ -91,10 +111,15 @@ module SteepKit
         if override == :array
           return if base.is_a?(RBS::Types::Bases::Any) || (base.is_a?(RBS::Types::ClassInstance) && base.name.to_s == '::Array')
 
-          RBS::Types::ClassInstance.new(name: RBS::TypeName.parse('::Array'), args: [base], location: nil)
+          RBS::Types::ClassInstance.new(
+            name: RBS::TypeName.parse('::Array'),
+            args: [base],
+            location: nil
+          )
         else
           RBS::Parser.parse_type(override)
         end
+
       optional ? RBS::Types::Optional.new(type: replacement, location: nil) : replacement
     end
 
@@ -123,6 +148,7 @@ module SteepKit
     def missing_scope_defs(scopes, existing_lines, indent, singleton:)
       prefix = singleton ? 'def self.' : 'def '
       relation = "::#{@model.name}::ActiveRecord_Relation"
+
       scopes.filter_map do |scope|
         pattern = /\A\s*#{Regexp.escape(prefix)}#{Regexp.escape(scope.name.to_s)}:/
         next if existing_lines.any? { |line| pattern.match?(line) }
@@ -143,12 +169,14 @@ module SteepKit
     def relation_module_location(lines)
       marker = /\A(?<indent>\s*)module ::#{Regexp.escape(@model.name)}::GeneratedRelationMethods\s*\z/
       index = lines.index { |line| marker.match?(line) }
+
       [index, marker.match(lines[index])[:indent]] if index
     end
 
     def format_scope_signature(parameters, relation)
       args = []
       block = nil
+
       parameters.each do |kind, name|
         param_name = name ? " #{name}" : ''
         case kind
@@ -166,6 +194,7 @@ module SteepKit
 
     def inject_sti_relation_methods(lines)
       parent = sti_parent_name or return lines
+
       index, indent = relation_module_location(lines)
       return lines unless index
 
@@ -189,6 +218,7 @@ module SteepKit
     def dedupe_method_lines(lines)
       frames = [Set.new]
       skipping = false
+
       lines.each_with_object([]) do |line, output|
         next if skipping && OVERLOAD_LINE.match?(line)
 

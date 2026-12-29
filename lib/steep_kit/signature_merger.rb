@@ -7,13 +7,26 @@ module SteepKit
   # nesting to the root; relative paths keep their context.
   class SignatureMerger
     Namespace = Struct.new(
-      :kind, :opened, :anchor, :super_class, :self_types, :type_params, :member_table, :children,
+      :kind,
+      :opened,
+      :anchor,
+      :super_class,
+      :self_types,
+      :type_params,
+      :member_table,
+      :children,
       keyword_init: true
     ) do
       def self.blank
         new(
-          kind: nil, opened: false, anchor: nil, super_class: nil, self_types: {}, type_params: [],
-          member_table: {}, children: {}
+          kind: nil,
+          opened: false,
+          anchor: nil,
+          super_class: nil,
+          self_types: {},
+          type_params: [],
+          member_table: {},
+          children: {}
         )
       end
     end
@@ -41,6 +54,7 @@ module SteepKit
 
       path = segments(context, declaration.name)
       node = dig(path)
+
       merge_namespace_attributes(node, declaration)
       node.anchor ||= declaration.name.namespace.absolute? ? [] : context if node.opened && opens?(declaration)
       declaration.members.each do |member|
@@ -59,6 +73,7 @@ module SteepKit
     def merge_namespace_attributes(node, declaration)
       class_decl = declaration.is_a?(RBS::AST::Declarations::Class)
       node.kind = class_decl ? :class : node.kind || :module
+
       node.opened ||= opens?(declaration)
       node.type_params = declaration.type_params if node.type_params.empty? && declaration.type_params.any?
       return merge_super_class(node, declaration) if class_decl
@@ -74,7 +89,6 @@ module SteepKit
     # A superclass with explicit type args beats a bare one.
     def merge_super_class(node, declaration)
       super_class = declaration.super_class or return
-
       node.super_class = super_class if node.super_class.nil? || (node.super_class.args.empty? && super_class.args.any?)
     end
 
@@ -131,15 +145,29 @@ module SteepKit
 
     def render_scope(scope)
       @anchored.fetch(scope, []).map do |path, node|
-        render(path.drop(scope.size).join('::'), node, node.member_table.values.map(&:first) + render_scope(path))
+        render(
+          path.drop(scope.size).join('::'),
+          node,
+          node.member_table.values.map(&:first) + render_scope(path)
+        )
       end
     end
 
     def render(name, node, members)
       if node.kind == :class
-        RbsBuilder.class_decl(name, members, super_class: node.super_class, type_params: node.type_params)
+        RbsBuilder.class_decl(
+          name,
+          members,
+          super_class: node.super_class,
+          type_params: node.type_params
+        )
       else
-        RbsBuilder.module_decl(name, members, type_params: node.type_params, self_types: node.self_types.values)
+        RbsBuilder.module_decl(
+          name,
+          members,
+          type_params: node.type_params,
+          self_types: node.self_types.values
+        )
       end
     end
 

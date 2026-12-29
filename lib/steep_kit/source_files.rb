@@ -19,6 +19,7 @@ module SteepKit
       files = paths.flat_map { |path| expand_path(path) }
       prefix = "#{@root}#{File::SEPARATOR}"
       relative = files.map { |file| file.to_s.delete_prefix(prefix) }.uniq
+
       relative.reject! { |path| PathPatterns.excluded?(path, @exclude) } unless @exclude.empty?
       relative.sort.freeze
     end

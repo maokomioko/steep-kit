@@ -81,7 +81,7 @@ module SteepKit
         "#{location} [SingletonClassDef] move `def self.#{node.name}` out of `class << self`" if node.receiver.is_a?(Prism::SelfNode)
       when Prism::CallNode
         "#{location} [SingletonClassMember] `#{node.name}` inside `class << self` is read as an instance-side member; " \
-        'move it out of `class << self` or `# @rbs skip` it'
+          'move it out of `class << self` or `# @rbs skip` it'
       else
         name = node.is_a?(Prism::ConstantWriteNode) ? node.name : node.target.slice
         "#{location} [SingletonClassMember] constant #{name} inside `class << self` is read as a constant of the enclosing class; " \
@@ -147,6 +147,7 @@ module SteepKit
     def matched_targets(namespace)
       candidates = Set.new
       body_scope = namespace.segments.map(&:name)
+
       namespace.decl.members.each do |member|
         next unless member.is_a?(RBS::AST::Ruby::Members::IncludeMember)
 

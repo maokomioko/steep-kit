@@ -18,6 +18,7 @@ module SteepKit
       real_root = root.realpath
       excluded = expand_list(root, real_root, exclude, require_ruby: false)
       expanded = expand_list(root, real_root, patterns, require_ruby: true)
+
       expanded.reject { |path| excluded?(path, excluded) }.uniq.freeze
     end
 

@@ -193,6 +193,7 @@ module SteepKit
         raise Error, 'RBS_TEST_TARGET (or target:) must be set for SteepKit::Runtime' if @target.nil? || @target.empty?
 
         RBS.logger_level = @loglevel
+
         tester = RBS::Test::Tester.new(env: environment)
         targets(tester.env).each { |klass| install_on(tester, klass) }
         @stderr.puts("steep-kit runtime: checking #{tester.targets.size} modules")
@@ -201,6 +202,7 @@ module SteepKit
 
       def record(violations, self_class, trace, locations)
         frames = filtered_frames(locations)
+
         Pathname(@log_path).dirname.mkpath
         File.open(@log_path, 'a') do |file|
           violations.each { |violation, detail| file.puts(JSON.generate(entry(violation, detail, self_class, trace, frames))) }
@@ -235,6 +237,7 @@ module SteepKit
       def environment
         config = load_config
         options = RBS::CLI::LibraryOptions.new
+
         OptionParser.new { |parser| options.setup_library_options(parser) }.parse!(library_argv(config))
 
         env = RBS::Environment.from_loader(options.loader)
@@ -255,6 +258,7 @@ module SteepKit
         dirs = (@signature_dirs || discovered_signature_dirs(config)).flat_map { |dir| ['-I', dir.to_s] }
         libraries = (@libraries + (config ? config.libraries : [])).uniq
         libs = libraries.flat_map { |library| ['-r', library.to_s] }
+
         dirs + libs
       end
 
@@ -262,6 +266,7 @@ module SteepKit
         sig_root = @root.join('sig')
         dirs = sig_root.directory? ? sig_root.children.select(&:directory?).sort : []
         projected = config && @root.join(config.projected_root)
+
         dirs << projected if projected&.directory? && !dirs.include?(projected)
         dirs.map(&:to_s)
       end
@@ -277,6 +282,7 @@ module SteepKit
       def add_rbs_file(env, file)
         buffer = RBS::Buffer.new(name: file.to_s, content: file.read(encoding: 'UTF-8'))
         _, directives, declarations = RBS::Parser.parse_signature(buffer)
+
         env.add_source(RBS::Source::RBS.new(buffer, directives, declarations))
       end
 
@@ -289,6 +295,7 @@ module SteepKit
       def targets(env)
         named = ObjectSpace.each_object(Module).map { |mod| [Module.instance_method(:name).bind_call(mod), mod] }
         targeted = named.select { |name, _| name && target?(name) && env.module_name?(RBS::TypeName.parse("::#{name}")) }
+
         targeted.sort_by(&:first).map(&:last)
       end
 

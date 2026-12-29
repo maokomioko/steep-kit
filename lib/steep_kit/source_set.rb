@@ -37,6 +37,7 @@ module SteepKit
       end
 
       SourceFiles.new(root: @config.root, exclude: @config.exclude_patterns).expand([path])
+
       analysis = cached_analysis(path)
       analysis.inline
 

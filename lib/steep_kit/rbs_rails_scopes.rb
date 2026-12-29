@@ -3,7 +3,24 @@ module SteepKit
   # ActiveSupport::Concern `included do` blocks, which rbs_rails misses) so
   # RbsRailsPostprocess can emit their class and relation signatures.
   module RbsRailsScopes
-    ScopeDef = Data.define(:name, :parameters)
+    class ScopeDef
+      attr_reader :name, :parameters
+
+      def initialize(name:, parameters:)
+        @name = name
+        @parameters = parameters
+        freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && name == other.name && parameters == other.parameters
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, name, parameters].hash
+      end
+    end
 
     @registry = Hash.new { |hash, key| hash[key] = [] }
 
@@ -19,6 +36,7 @@ module SteepKit
 
         chain = klass.ancestors.take_while { |mod| mod.is_a?(Class) && mod.name != 'ActiveRecord::Base' }
         abstracts = chain.drop(1).select { |mod| mod.respond_to?(:abstract_class?) && mod.abstract_class? }
+
         [klass, *abstracts].flat_map { |mod| @registry.fetch(mod, []) }
       end
 
@@ -30,7 +48,7 @@ module SteepKit
         if defined?(::ActiveRecord::Scoping::Named::ClassMethods)
           prepend_hook
         elsif defined?(::ActiveSupport) && ::ActiveSupport.respond_to?(:on_load)
-          ::ActiveSupport.on_load(:active_record) { SteepKit::RbsRailsScopes.install! }
+          ::ActiveSupport.on_load(:active_record) { ::SteepKit::RbsRailsScopes.install! }
         end
         nil
       end

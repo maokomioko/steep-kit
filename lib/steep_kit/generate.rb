@@ -11,13 +11,18 @@ module SteepKit
     def initialize(config:)
       @config = config
       @sources = SourceSet.new(config:)
-      @signature_kinds = SignatureKinds.new(root: config.root, projected_root: config.projected_root, exclude: [config.emit_path].compact)
+      @signature_kinds = SignatureKinds.new(
+        root: config.root,
+        projected_root: config.projected_root,
+        exclude: [config.emit_path].compact
+      )
       @project_types = ProjectTypes.new(config:)
     end
 
     def call(changes: nil)
       paths = @sources.refresh(paths: changed_paths(changes))
       @kinds = @signature_kinds.call unless paths
+
       project = Project.new(@sources.analyses, signature_kinds: @kinds)
 
       @project_types.call(project:, paths:)
