@@ -23,6 +23,15 @@ module SteepKit
         @keys = keys
         freeze
       end
+
+      def ==(other)
+        other.is_a?(self.class) && fqn == other.fqn && keys == other.keys
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, fqn, keys].hash
+      end
     end
 
     class Reference
@@ -34,6 +43,15 @@ module SteepKit
         @column = column
         @record = record
         freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && [path, line, column, record] == [other.path, other.line, other.column, other.record]
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, path, line, column, record].hash
       end
     end
 
@@ -47,6 +65,15 @@ module SteepKit
         @key = key
         @keys = keys
         freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && [path, line, fqn, key, keys] == [other.path, other.line, other.fqn, other.key, other.keys]
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, path, line, fqn, key, keys].hash
       end
     end
 

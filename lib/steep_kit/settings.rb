@@ -1,44 +1,10 @@
+require_relative 'settings/section'
 require_relative 'boundaries/settings'
 require_relative 'error'
 require_relative 'macro_rule'
 
 module SteepKit
   module Settings
-    # Shared frozen base for option sections (`projections`, `checks`, `steep`, `rbs_rails`).
-    class Section
-      def self.attributes(*names)
-        @members = names.freeze
-        attr_reader(*names)
-      end
-
-      class << self
-        attr_reader :members
-      end
-
-      def initialize(**values)
-        @values = self.class.members.to_h { |key| [key, values.fetch(key)] }.freeze
-        @values.each { |key, value| instance_variable_set(:"@#{key}", value) }
-        freeze
-      end
-
-      def with(**overrides)
-        self.class.new(**@values, **overrides)
-      end
-
-      def ==(other)
-        other.is_a?(self.class) && @values == other.values
-      end
-      alias eql? ==
-
-      def hash
-        [self.class, @values].hash
-      end
-
-      protected
-
-      attr_reader :values
-    end
-
     def self.parse_section(name, raw, defaults, strings: [], custom: {})
       return defaults if raw.nil?
       raise Error, "#{name} must be a mapping" unless raw.is_a?(Hash)

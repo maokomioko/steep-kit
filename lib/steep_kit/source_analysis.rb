@@ -40,6 +40,15 @@ module SteepKit
         @decl = decl
         freeze
       end
+
+      def ==(other)
+        other.is_a?(self.class) && segments == other.segments && decl == other.decl
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, segments, decl].hash
+      end
     end
 
     class PrismNamespace
@@ -49,6 +58,15 @@ module SteepKit
         @segments = segments
         @node = node
         freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && segments == other.segments && node == other.node
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, segments, node].hash
       end
     end
 

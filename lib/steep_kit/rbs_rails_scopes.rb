@@ -11,6 +11,15 @@ module SteepKit
         @parameters = parameters
         freeze
       end
+
+      def ==(other)
+        other.is_a?(self.class) && name == other.name && parameters == other.parameters
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, name, parameters].hash
+      end
     end
 
     @registry = Hash.new { |hash, key| hash[key] = [] }

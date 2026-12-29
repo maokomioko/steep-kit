@@ -22,6 +22,15 @@ module SteepKit
         freeze
       end
 
+      def ==(other)
+        other.is_a?(self.class) && [changed_paths, missing_paths, stale_paths] == [other.changed_paths, other.missing_paths, other.stale_paths]
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, changed_paths, missing_paths, stale_paths].hash
+      end
+
       def write_paths
         (changed_paths + missing_paths).sort.freeze
       end

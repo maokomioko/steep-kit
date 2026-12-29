@@ -22,6 +22,15 @@ module SteepKit
         @super_class = super_class
         freeze
       end
+
+      def ==(other)
+        other.is_a?(self.class) && [segments, members, super_class] == [other.segments, other.members, other.super_class]
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, segments, members, super_class].hash
+      end
     end
 
     B = RbsBuilder

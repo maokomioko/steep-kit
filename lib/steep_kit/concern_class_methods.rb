@@ -24,6 +24,15 @@ module SteepKit
         @location = location
         freeze
       end
+
+      def ==(other)
+        other.is_a?(self.class) && location == other.location
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, location].hash
+      end
     end
 
     class SyntheticModuleNode
@@ -32,6 +41,15 @@ module SteepKit
       def initialize(call_node)
         @call_node = call_node
         freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && call_node == other.call_node
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, call_node].hash
       end
 
       def location = call_node.location

@@ -36,6 +36,15 @@ module SteepKit
       def leaf_name
         fqn.split('::').last
       end
+
+      def ==(other)
+        other.is_a?(self.class) && [fqn, line, written, kind] == [other.fqn, other.line, other.written, other.kind]
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, fqn, line, written, kind].hash
+      end
     end
 
     # A constant name a file mentions, with the lexical scopes (innermost first) it appears in.
@@ -54,6 +63,21 @@ module SteepKit
         @api_signature = attributes.fetch(:api_signature, false)
         freeze
       end
+
+      def ==(other)
+        other.is_a?(self.class) && identity == other.identity
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, identity].hash
+      end
+
+      protected
+
+      def identity
+        [kind, names, absolute, scopes, line, exclude, api_signature]
+      end
     end
 
     class FileScan
@@ -65,6 +89,15 @@ module SteepKit
         @references = references
         @requires = requires
         freeze
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && [path, definitions, references, requires] == [other.path, other.definitions, other.references, other.requires]
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, path, definitions, references, requires].hash
       end
     end
 
@@ -142,6 +175,19 @@ module SteepKit
       def dedupe_key
         [path, line, constant, reason]
       end
+
+      def ==(other)
+        other.is_a?(self.class) && @reference == other.reference && reason == other.reason
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, @reference, reason].hash
+      end
+
+      protected
+
+      attr_reader :reference
 
       private
 

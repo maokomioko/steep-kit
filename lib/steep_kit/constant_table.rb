@@ -20,6 +20,15 @@ module SteepKit
         @nesting = nesting
         freeze
       end
+
+      def ==(other)
+        other.is_a?(self.class) && [qualified_name, value_node, scope, nesting] == [other.qualified_name, other.value_node, other.scope, other.nesting]
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, qualified_name, value_node, scope, nesting].hash
+      end
     end
 
     ANNOTATION = /\A#:\s+(?<type>.+)/

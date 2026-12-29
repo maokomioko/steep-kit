@@ -16,6 +16,15 @@ module SteepKit
       def cross_package_references
         references.select(&:cross_package?)
       end
+
+      def ==(other)
+        other.is_a?(self.class) && [errors, violations, references, packages, files] == [other.errors, other.violations, other.references, other.packages, other.files]
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, errors, violations, references, packages, files].hash
+      end
     end
   end
 end

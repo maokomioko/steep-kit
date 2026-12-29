@@ -34,6 +34,15 @@ module SteepKit
         @annotated = annotated
         freeze
       end
+
+      def ==(other)
+        other.is_a?(self.class) && [rbs, rewritten, annotated] == [other.rbs, other.rewritten, other.annotated]
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, rbs, rewritten, annotated].hash
+      end
     end
 
     def initialize(model, settings: Config.rbs_rails_settings, scopes: nil, **overrides)

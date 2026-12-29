@@ -52,6 +52,17 @@ module SteepKit
         freeze
       end
 
+      def ==(other)
+        other.is_a?(self.class) &&
+          [application, base, database_tasks, hash_config, schema_format] ==
+            [other.application, other.base, other.database_tasks, other.hash_config, other.schema_format]
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, application, base, database_tasks, hash_config, schema_format].hash
+      end
+
       def self.current
         format = defined?(::ActiveRecord) && ::ActiveRecord.respond_to?(:schema_format) ? ::ActiveRecord.schema_format : :ruby
 
