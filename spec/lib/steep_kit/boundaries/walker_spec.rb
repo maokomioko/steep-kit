@@ -33,7 +33,7 @@ RSpec.describe SteepKit::Boundaries::Walker do
 
       expect(refs(source)).to eq(
         [
-          'packs/a/models/mine.rb:1 Widget -> packs/b (constant)',
+          'packs/a/models/mine.rb:1 Widget -> packs/b (definition)',
           'packs/a/models/mine.rb:3 Secret -> packs/b (constant)',
           'packs/a/models/mine.rb:4 Secret -> packs/b (constant)',
           'packs/a/models/mine.rb:5 Secret -> packs/b (constant)'
@@ -132,7 +132,126 @@ RSpec.describe SteepKit::Boundaries::Walker do
     end
   end
 
+  describe 'singleton reopenings' do
+    it 'reads def Const.name and class << Const as reopenings of that constant' do
+      source = "def Widget.name\nend\ndef (::Shop::Thing).name\nend\nclass << Widget\nend\nclass << Shop::Thing\nend\n"
+
+      expect(refs(source)).to eq(
+        [
+          'packs/a/models/mine.rb:1 Widget -> packs/b (definition)',
+          'packs/a/models/mine.rb:3 Shop::Thing -> packs/b (definition)',
+          'packs/a/models/mine.rb:5 Widget -> packs/b (definition)',
+          'packs/a/models/mine.rb:7 Shop::Thing -> packs/b (definition)'
+        ]
+      )
+    end
+
+    it 'reads the constants named in the parameters and body of def Const.name as ordinary references' do
+      source = "def Widget.name(arg = Secret)\n  Shop::Thing\nend\n"
+
+      expect(refs(source)).to eq(
+        [
+          'packs/a/models/mine.rb:1 Secret -> packs/b (constant)',
+          'packs/a/models/mine.rb:1 Widget -> packs/b (definition)',
+          'packs/a/models/mine.rb:2 Shop::Thing -> packs/b (constant)'
+        ]
+      )
+    end
+
+    it 'resolves the constant lexically, like a constant-path write' do
+      files = shop_files.merge('packs/b/public/models/shop/widget.rb' => "module Shop\n  class Widget\n  end\nend\n")
+      source = "module Shop\n  def Widget.name\n  end\nend\n"
+
+      expect(refs(source, files:)).to include('packs/a/models/mine.rb:2 Shop::Widget -> packs/b (definition)')
+    end
+
+    it 'leaves def self.name, class << self and other receivers alone' do
+      source = "class Mine\n  def self.name\n  end\n\n  class << self\n  end\n\n  def other.name\n  end\n\n  def (helper.mod::Thing).name\n  end\nend\n"
+
+      expect(refs(source)).to eq([])
+    end
+
+    it 'reads a parenthesized receiver of def as the bare constant and of class << as an ordinary reference' do
+      expect(refs("def (Widget).name\nend\nclass << (Shop::Thing)\nend\n")).to eq(
+        ['packs/a/models/mine.rb:1 Widget -> packs/b (definition)', 'packs/a/models/mine.rb:3 Shop::Thing -> packs/b (constant)']
+      )
+    end
+
+    it 'visits the dynamic part of a receiver path' do
+      expect(refs("def (Widget.ns::Inner).name\nend\nclass << Shop.ns::Inner\nend\n")).to eq(
+        ['packs/a/models/mine.rb:1 Widget -> packs/b (constant)', 'packs/a/models/mine.rb:3 Shop -> packs/b (constant)']
+      )
+    end
+
+    it 'is a reopening violation when another package owns the constant' do
+      files = base_files.merge('packs/b/public/models/shop.rb' => "module Shop\nend\n", 'packs/a/models/mine.rb' => "def Widget.name\nend\nclass << Shop\nend\n")
+
+      expect(boundary_violations(files)).to eq(
+        [
+          'packs/a/models/mine.rb:1: Widget belongs to packs/b and cannot be reopened from packs/a',
+          'packs/a/models/mine.rb:3: Shop belongs to packs/b and cannot be reopened from packs/a'
+        ]
+      )
+    end
+
+    it 'is allowed inside the owning package and ignored when nothing owns the constant' do
+      files = base_files.merge('packs/b/models/tool.rb' => "def Widget.name\nend\nclass << Widget\nend\n", 'packs/a/models/mine.rb' => "def Gone.name\nend\nclass << Gone\nend\n")
+
+      expect(boundary_violations(files)).to eq([])
+    end
+
+    it 'keeps method calls on a foreign constant ordinary references' do
+      source = "Widget.include(Mixin)\nWidget.class_eval do\nend\nWidget.define_method(:x) {}\n"
+
+      expect(refs(source)).to eq(
+        [
+          'packs/a/models/mine.rb:1 Widget -> packs/b (constant)',
+          'packs/a/models/mine.rb:2 Widget -> packs/b (constant)',
+          'packs/a/models/mine.rb:4 Widget -> packs/b (constant)'
+        ]
+      )
+    end
+  end
+
   describe 'class name strings' do
+    it 'reads symbol class_name and source_type values like the string forms' do
+      source = "class Mine\n  belongs_to :a, class_name: :Widget\n  has_many :b, through: :links, source: :item, source_type: :\"Shop::Thing\"\nend\n"
+
+      expect(refs(source)).to eq(
+        ['packs/a/models/mine.rb:2 Widget -> packs/b (string)', 'packs/a/models/mine.rb:3 Shop::Thing -> packs/b (string)']
+      )
+    end
+
+    it 'reads a literal with surrounding whitespace or a newline as a constantize receiver after strip' do
+      source = "A = \"Widget\\n\".constantize\nB = ' Shop::Thing '.safe_constantize\nC = <<~NAME.constantize\n  Secret\nNAME\n"
+
+      expect(refs(source)).to eq(
+        [
+          'packs/a/models/mine.rb:1 Widget -> packs/b (string)',
+          'packs/a/models/mine.rb:2 Shop::Thing -> packs/b (string)',
+          'packs/a/models/mine.rb:3 Secret -> packs/b (string)'
+        ]
+      )
+    end
+
+    it 'reads a literal with surrounding whitespace as a const_get argument and an inflector argument after strip' do
+      source = "A = Object.const_get(\"Widget\\n\")\nB = const_get(' Secret')\nC = ActiveSupport::Inflector.constantize(\"Shop::Thing\\n\")\n"
+
+      expect(refs(source).grep(/string/)).to eq(
+        [
+          'packs/a/models/mine.rb:1 Widget -> packs/b (string)',
+          'packs/a/models/mine.rb:2 Secret -> packs/b (string)',
+          'packs/a/models/mine.rb:3 Shop::Thing -> packs/b (string)'
+        ]
+      )
+    end
+
+    it 'does not strip a class_name value or infer anything else' do
+      source = "class Mine\n  belongs_to :a, class_name: 'Widget '\n  X = 'widget'.classify.constantize\n  Y = \"\#{kind}Widget\".constantize\nend\n"
+
+      expect(refs(source)).to eq([])
+    end
+
     it 'reads only class_name options as class names' do
       expect(refs("X = { label: 'Widget' }\n")).to be_empty
     end
@@ -386,11 +505,12 @@ RSpec.describe SteepKit::Boundaries::Walker do
       )
     end
 
-    it 'flags repo-local require into another package while ignoring gem, receiver, and empty requires' do
-      source = "require 'json'\nrequire ''\nloader.require('packs/b/models/secret')\nrequire 'packs/b/models/secret'\nrequire 'packs/b/public/models/widget'\n"
+    it 'flags a plain require that reaches a lib file of another package while ignoring gem, receiver, and empty requires' do
+      files = base_files.merge('packs/b/lib/secret_tool.rb' => "SECRET_TOOL = 1\n", 'packs/b/public/lib/widget_tool.rb' => "WIDGET_TOOL = 1\n")
+      source = "require 'json'\nrequire ''\nloader.require('secret_tool')\nrequire 'secret_tool'\nrequire 'widget_tool'\n"
 
-      expect(boundary_violations(base_files.merge('packs/a/models/mine.rb' => source)))
-        .to eq(['packs/a/models/mine.rb:4: packs/b/models/secret.rb is private to packs/b'])
+      expect(boundary_violations(files.merge('packs/a/models/mine.rb' => source)))
+        .to eq(['packs/a/models/mine.rb:4: packs/b/lib/secret_tool.rb is private to packs/b'])
     end
   end
 end

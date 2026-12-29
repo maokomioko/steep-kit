@@ -1,6 +1,7 @@
 require 'prism'
 require_relative 'association_references'
 require_relative 'associations'
+require_relative '../conventions'
 
 module SteepKit
   module Boundaries
@@ -9,7 +10,6 @@ module SteepKit
     module CallReferences
       include AssociationReferences
 
-      CLASS_NAME = /\A(::)?[A-Z]\w*(::[A-Z]\w*)*\z/
       CONSTANTIZE = %i[constantize safe_constantize].to_set.freeze
       CONST_READS = %i[const_get const_defined? const_source_location safe_const_get].to_set.freeze
       CONST_MUTATIONS = %i[const_set remove_const].to_set.freeze
@@ -29,7 +29,7 @@ module SteepKit
 
       def visit_assoc_node(node)
         if option?(node, 'class_name') || option?(node, 'source_type')
-          value = literal_string(node.value)
+          value = literal_name(node.value)
           string_reference(value, node.value, absolute: false) if value
         end
 
@@ -58,9 +58,9 @@ module SteepKit
       end
 
       def constantized(node)
-        if (value = literal_string(node.receiver))
+        if (value = literal_string(node.receiver)&.strip)
           string_reference(value, node.receiver, absolute: true)
-        elsif inflector_receiver?(node.receiver) && (value = literal_string(first_arg(node)))
+        elsif inflector_receiver?(node.receiver) && (value = literal_string(first_arg(node))&.strip)
           string_reference(value, first_arg(node), absolute: true)
         end
       end
@@ -72,8 +72,8 @@ module SteepKit
 
       def const_lookup(node)
         arg = first_arg(node)
-        value = literal_name(arg)
-        return unless value&.match?(CLASS_NAME)
+        value = literal_name(arg)&.strip
+        return unless value&.match?(Conventions::CONSTANT_PATH)
 
         kind = CONST_MUTATIONS.include?(node.name) ? :definition : :string
         return string_reference(value, arg, absolute: false, kind:) if self_or_bare?(node)
@@ -90,7 +90,7 @@ module SteepKit
       end
 
       def string_reference(value, node, absolute:, kind: :string)
-        return unless value.match?(CLASS_NAME)
+        return unless value.match?(Conventions::CONSTANT_PATH)
 
         segments = value.delete_prefix('::').split('::')
         reference(kind, segments, absolute || value.start_with?('::'), node)

@@ -84,6 +84,42 @@ module SteepKit
       end
     end
 
+    # A constant name written in a YAML file under a configured key, with the patterns of the files that may define it
+    # (`allowed`, nil until an entry judges it).
+    class YamlName
+      ATTRIBUTES = %i[path line name key allowed].freeze
+
+      attr_reader(*ATTRIBUTES)
+
+      def initialize(path:, line:, name:, key:, allowed: nil)
+        @path = path
+        @line = line
+        @name = name
+        @key = key
+        @allowed = allowed
+        freeze
+      end
+
+      def allowed_in(patterns)
+        self.class.new(path:, line:, name:, key:, allowed: patterns)
+      end
+
+      def ==(other)
+        other.is_a?(self.class) && identity == other.identity
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, identity].hash
+      end
+
+      protected
+
+      def identity
+        ATTRIBUTES.map { |attribute| public_send(attribute) }
+      end
+    end
+
     class FileScan
       attr_reader :path, :definitions, :references, :requires
 
@@ -106,7 +142,7 @@ module SteepKit
     end
 
     class ResolvedReference
-      ATTRIBUTES = %i[path line constant kind from to owner_path public_api api_signature].freeze
+      ATTRIBUTES = %i[path line constant kind from to owner_path public_api api_signature key allowed].freeze
 
       attr_reader(*ATTRIBUTES)
 
@@ -120,6 +156,8 @@ module SteepKit
         @owner_path = attributes.fetch(:owner_path)
         @public_api = attributes.fetch(:public_api)
         @api_signature = attributes.fetch(:api_signature, false)
+        @key = attributes[:key]
+        @allowed = attributes[:allowed]
         freeze
       end
 
@@ -135,8 +173,13 @@ module SteepKit
         kind == :definition
       end
 
+      # A YAML name no scanned file owns.
+      def unowned?
+        to.nil?
+      end
+
       def sort_key
-        [line, constant, kind.to_s]
+        [path, line, constant, kind.to_s]
       end
 
       def ==(other)
@@ -151,7 +194,7 @@ module SteepKit
       protected
 
       def identity
-        [path, line, constant, kind, from, to, owner_path, public_api, api_signature]
+        [path, line, constant, kind, from, to, owner_path, public_api, api_signature, key, allowed]
       end
     end
 
@@ -171,6 +214,7 @@ module SteepKit
       def from = @reference.from
       def to = @reference.to
       def owner_path = @reference.owner_path
+      def key = @reference.key
 
       def message
         "#{path}:#{line}: #{constant} #{detail}"
@@ -201,6 +245,8 @@ module SteepKit
         when :not_visible then "belongs to #{to}, which is not visible to #{caller_label}"
         when :undeclared then "belongs to #{to}, which #{from} does not depend on"
         when :reopening then "belongs to #{to} and cannot be reopened from #{caller_label}"
+        when :unknown_name then "is not owned by any scanned file (named under #{key})"
+        when :wrong_owner then "is defined in #{owner_path}, outside what #{key} may name (#{@reference.allowed.join(', ')})"
         when :public_api_leak then "is private to #{to} (#{owner_path}) and cannot appear in its public API"
         else constant == owner_path ? "is private to #{to}" : "is private to #{to} (#{owner_path})"
         end

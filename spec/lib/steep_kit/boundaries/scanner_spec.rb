@@ -94,6 +94,25 @@ RSpec.describe SteepKit::Boundaries::Scanner do
       expect(errors.first).to match(%r{\Alib/x\.rb:\d+: syntax error: })
     end
 
+    it 'sorts the syntax errors of one file by line' do
+      _, errors = scan("class A\n  def\nend\n")
+
+      expect(errors.map { |error| error[%r{\Alib/x\.rb:(\d+):}, 1].to_i }).to eq([1, 2, 3])
+    end
+
+    it 'reports a file nested too deeply to analyze as an error of that file' do
+      scan_result, errors = scan("#{'[' * 8000}#{']' * 8000}\n")
+
+      expect(scan_result).to be_nil
+      expect(errors).to eq(['lib/x.rb: too deeply nested to analyze'])
+    end
+
+    it 'does not hide an engine failure' do
+      allow(SteepKit::Boundaries::Walker).to receive(:new).and_raise(RuntimeError, 'engine bug')
+
+      expect { scan("X = 1\n") }.to raise_error(RuntimeError, 'engine bug')
+    end
+
     it 'returns ERB definitions as none' do
       scan_result, = scan("<%= Widget %>\n", path: 'app/views/a.erb')
 

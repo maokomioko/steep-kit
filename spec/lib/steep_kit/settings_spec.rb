@@ -65,13 +65,13 @@ RSpec.describe SteepKit::Settings do
     it 'preserves value equality for NameReference, FileScan, and Analysis' do
       name_ref = SteepKit::Boundaries::NameReference.new(kind: :constant, names: ['A'], absolute: false, scopes: [], line: 1)
       scan = SteepKit::Boundaries::FileScan.new(path: 'a.rb', definitions: [], references: [name_ref], requires: [])
-      analysis = SteepKit::Boundaries::Analysis.new(errors: [], violations: [], references: [], packages: nil, files: ['a.rb'])
+      analysis = SteepKit::Boundaries::Analysis.new({ errors: [], violations: [], references: [], packages: nil, files: ['a.rb'], left_out: [] })
 
       expect(name_ref).to eq(SteepKit::Boundaries::NameReference.new(kind: :constant, names: ['A'], absolute: false, scopes: [], line: 1))
       expect(name_ref).not_to eq('other')
       expect(scan).to eq(SteepKit::Boundaries::FileScan.new(path: 'a.rb', definitions: [], references: [name_ref], requires: []))
       expect(scan).not_to eq('other')
-      expect(analysis).to eq(SteepKit::Boundaries::Analysis.new(errors: [], violations: [], references: [], packages: nil, files: ['a.rb']))
+      expect(analysis).to eq(SteepKit::Boundaries::Analysis.new({ errors: [], violations: [], references: [], packages: nil, files: ['a.rb'], left_out: [] }))
       expect(analysis).not_to eq('other')
     end
   end

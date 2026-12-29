@@ -1,12 +1,14 @@
 require 'prism'
 require_relative 'call_references'
 require_relative 'records'
+require_relative 'singleton_references'
 
 module SteepKit
   module Boundaries
     # Walks one parsed file, recording the constants it defines and the constant/file references it mentions.
     class Walker < Prism::Visitor
       include CallReferences
+      include SingletonReferences
 
       EMPTY_SCOPES = [].freeze
 
@@ -87,7 +89,7 @@ module SteepKit
       end
 
       def visit_singleton_class_node(node)
-        node.expression.accept(self)
+        visit_reopened(node.expression)
         enter_scope("#<Class:#{@scopes.last || 'Object'}>", false, node, node.expression)
       end
 

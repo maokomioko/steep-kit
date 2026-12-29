@@ -12,16 +12,27 @@ module SteepKit
 
     def run
       analysis = Boundaries.analyze(@config)
-      return report_errors(analysis.errors) if analysis.errors.any?
-      return report_violations(analysis.violations) if analysis.violations.any?
+      return report_failure(analysis) unless analysis.ok?
 
-      @stdout.puts(
-        "lint-boundaries: #{analysis.cross_package_references.size} cross-package references respect the boundaries of #{analysis.packages.names.size} packages"
-      )
+      @stdout.puts(success(analysis))
       0
     end
 
     private
+
+    def success(analysis)
+      references = analysis.cross_package_references.size
+      line = "lint-boundaries: #{references} cross-package references respect the boundaries of #{analysis.packages.names.size} packages"
+
+      left_out = analysis.left_out.size
+      return line if left_out.zero?
+
+      "#{line} (#{left_out == 1 ? '1 file' : "#{left_out} files"} with a non-Ruby shebang left out)"
+    end
+
+    def report_failure(analysis)
+      analysis.errors.any? ? report_errors(analysis.errors) : report_violations(analysis.violations)
+    end
 
     def report_errors(errors)
       report("#{errors.size} error(s)", errors)

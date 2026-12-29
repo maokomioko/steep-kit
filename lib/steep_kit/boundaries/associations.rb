@@ -18,6 +18,11 @@ module SteepKit
         @cache = {}
       end
 
+      # Loads the configured inflections file now, whether or not any file has an association.
+      def prepare
+        available? if @inflections
+      end
+
       def class_name(macro, name)
         return nil unless available?
 
@@ -34,23 +39,36 @@ module SteepKit
       end
 
       def load_inflector
+        return false unless inflections_readable?
+
         require 'active_support/inflector'
         load_inflections
-        true
       rescue LoadError
         @errors << 'ActiveSupport is not available, so association class names cannot be inferred (add activesupport to the bundle)'
         false
       end
 
-      def load_inflections
-        return unless @inflections
+      def inflections_readable?
+        return true unless @inflections
 
         path = @root.join(@inflections)
-        return unless path.file? && Paths.within?(path.realpath, @root.realpath)
+        return refuse("boundaries.inflections does not exist: #{@inflections}") unless path.file?
+        return refuse("boundaries.inflections resolves outside the repository root: #{@inflections}") unless Paths.within?(path.realpath, @root.realpath)
 
-        load(path.to_s)
+        true
+      end
+
+      def load_inflections
+        load(@root.join(@inflections).to_s) if @inflections
+        true
       rescue StandardError, ScriptError => e
-        @errors << "boundaries.inflections #{@inflections} failed to load: #{e.class}: #{e.message}"
+        first_line = e.message.lines.first.to_s.chomp.sub(@root.join(@inflections).to_s, @inflections)
+        refuse("boundaries.inflections #{@inflections} failed to load: #{e.class}: #{first_line}")
+      end
+
+      def refuse(message)
+        @errors << message
+        nil
       end
     end
   end

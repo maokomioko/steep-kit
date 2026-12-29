@@ -1,3 +1,4 @@
+require_relative '../path_patterns'
 require_relative 'records'
 
 module SteepKit
@@ -9,11 +10,25 @@ module SteepKit
       end
 
       def call(reference)
-        reasons = reference.cross_package? ? cross_package_reasons(reference) : same_package_reasons(reference)
+        return [Violation.new(reference:, reason: :unknown_name)] if reference.unowned?
+
+        reasons = layer_reasons(reference) + package_reasons(reference)
         reasons.map { |reason| Violation.new(reference:, reason:) }
       end
 
       private
+
+      def package_reasons(reference)
+        reference.cross_package? ? cross_package_reasons(reference) : same_package_reasons(reference)
+      end
+
+      # A YAML name must be defined where its key says (`allowed` is nil for every other reference).
+      def layer_reasons(reference)
+        allowed = reference.allowed
+        return [] if allowed.nil? || allowed.any? { |pattern| PathPatterns.matches?(reference.owner_path, pattern) }
+
+        [:wrong_owner]
+      end
 
       def cross_package_reasons(reference)
         return [:host] if reference.to == HOST

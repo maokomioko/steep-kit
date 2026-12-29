@@ -1,115 +1,75 @@
-require 'pathname'
-require_relative '../path_patterns'
-require_relative '../paths'
+require_relative 'discovery'
+require_relative 'path_list'
+require_relative 'scanned_directories'
 
 module SteepKit
   module Boundaries
-    # The files scanned for constant references. A pattern that matches nothing, and a match that cannot be read as
-    # a file inside the root, are errors rather than silently missing files. An extensionless file whose first line is
-    # a shebang naming something other than Ruby is not Ruby and is left out; a path that reaches another matched file
-    # through a symlink, even a symlinked directory, is left out too, so each file is scanned once.
+    # The files scanned for constant references, found through `boundaries.sources`. What each matched file is comes
+    # from FileKinds: Ruby and ERB are scanned, an extensionless or extensioned file whose shebang names a foreign
+    # interpreter is left out (and counted), and any other extension is an error, one per extension, so no template
+    # language or data file is skipped by accident.
     class Sources
-      SHEBANG_BYTES = 1024
+      LABEL = 'boundaries.sources'.freeze
 
-      attr_reader :errors
+      attr_reader :errors, :files, :left_out, :directories
 
-      def initialize(root:, settings:)
-        @root = root
+      def initialize(root:, settings:, kinds:)
         @root_str = root.to_s
-        @settings = settings
+        @patterns = settings.sources
+        @kinds = kinds
+        @discovery = Discovery.new(root:, label: LABEL, exclude: settings.exclude)
         @errors = []
-        @dir_inside = {}
+        @files = [].freeze
+        @left_out = [].freeze
+        @directories = Set.new.freeze
       end
 
-      def files
-        real_root = @root.realpath.to_s
-        matches = patterns.flat_map { |pattern| expand(pattern) }
+      def call
+        found = @discovery.files(@patterns)
 
-        readable = matches.uniq.sort.select { |path| scannable?(path, real_root) }
+        @errors.concat(@discovery.errors)
 
-        classify(readable, real_root)
+        kinds = found.group_by { |path| kind(path) }
+
+        @files = (kinds.fetch(:ruby, []) + kinds.fetch(:erb, [])).sort.freeze
+        @left_out = kinds.fetch(:left_out, []).freeze
+        @directories = ScannedDirectories.call(@files)
+        @errors.concat(extension_errors(kinds.fetch(:other, [])))
+        self
+      end
+
+      # Every path a pattern matched that `exclude` did not remove, whatever became of it.
+      def matched
+        @discovery.matched
+      end
+
+      # Whether `boundaries.exclude` removes the path.
+      def excluded?(path)
+        @discovery.excluded?(path)
       end
 
       private
 
-      def classify(readable, real_root)
-        readable.reject { |path| duplicate_link?(path, readable, real_root) || foreign_script?(path) }.freeze
-      end
-
-      def patterns
-        @settings.sources
-      end
-
-      def label
-        'boundaries.sources'
-      end
-
-      def excluded?(path)
-        @settings.exclude.any? { |pattern| PathPatterns.matches?(path, pattern) }
-      end
-
-      def expand(pattern)
-        matches = Dir.glob(pattern, base: @root_str).filter_map do |match|
-          clean = clean_match(match)
-          clean unless File.directory?(File.join(@root_str, clean))
-        end
-
-        @errors << "#{label} #{pattern} matches no file (fix or remove the pattern)" if matches.empty?
-
-        matches
-      end
-
-      def clean_match(match)
-        return match unless match.start_with?('.') || match.include?('//') || match.include?('/.')
-
-        Pathname(match).cleanpath.to_s
-      end
-
-      def scannable?(path, real_root)
-        return false if excluded?(path)
-
-        absolute = File.join(@root_str, path)
-        stat = File.lstat(absolute)
-        return check_symlink(path, absolute, real_root) if stat.symlink?
-        return unreadable(path, 'is not a readable file') unless stat.file?
-
-        dir_inside?(File.dirname(path), real_root) || unreadable(path, 'resolves outside the repository root')
+      def kind(path)
+        @kinds.kind(path) { first_line(path) }
       rescue SystemCallError => e
-        unreadable(path, "cannot be read: #{e.message}")
+        @errors << "#{path}: cannot be read: #{e.message}"
+        :unreadable
       end
 
-      def check_symlink(path, absolute, real_root)
-        return unreadable(path, 'is not a readable file') unless File.file?(absolute)
-
-        Paths.within?(File.realpath(absolute), real_root) || unreadable(path, 'resolves outside the repository root')
+      def first_line(path)
+        File.open(File.join(@root_str, path), 'rb') { |file| file.gets("\n", FileKinds::SHEBANG_BYTES) }
       end
 
-      def duplicate_link?(path, readable, real_root)
-        target = Pathname(File.realpath(File.join(@root_str, path))).relative_path_from(Pathname(real_root)).to_s
-        target != path && readable.include?(target)
+      def extension_errors(paths)
+        paths.group_by { |path| File.extname(path) }.sort.map { |extension, group| extension_error(extension, group) }
       end
 
-      def foreign_script?(path)
-        return false unless File.extname(File.basename(path)).empty?
+      def extension_error(extension, paths)
+        count = paths.size == 1 ? '1 file' : "#{paths.size} files"
 
-        first_line = File.open(File.join(@root_str, path), 'rb') { |file| file.gets("\n", SHEBANG_BYTES) }
-
-        first_line.to_s.start_with?('#!') && !first_line.downcase.include?('ruby')
-      rescue SystemCallError => e
-        unreadable(path, "cannot be read: #{e.message}")
-        true
-      end
-
-      def dir_inside?(dir, real_root)
-        return @dir_inside[dir] if @dir_inside.key?(dir)
-
-        real_dir = dir == '.' ? real_root : File.realpath(File.join(@root_str, dir))
-        @dir_inside[dir] = Paths.within?(real_dir, real_root)
-      end
-
-      def unreadable(path, reason)
-        @errors << "#{path}: #{reason}"
-        nil
+        "#{LABEL} matched #{count} with extension #{extension}, which is not read as Ruby (#{PathList.call(paths)}): " \
+          'narrow the pattern, extend boundaries.exclude, or list the extension in boundaries.ruby_extensions if it is Ruby'
       end
     end
   end

@@ -34,11 +34,6 @@ RSpec.describe SteepKit::Boundaries::ErbSkeleton do
     expect { described_class.call("\n<%= Widget\n") }.to raise_error(described_class::Unterminated) { |error| expect(error.line).to eq(2) }
   end
 
-  it 'matches only paths ending with .erb' do
-    expect(described_class.template?('app/views/x.html.erb')).to be(true)
-    expect(described_class.template?('app/views/x.erb.rb')).to be(false)
-  end
-
   it 'wraps the skeleton in one line so reported lines shift by one' do
     expect(described_class.call("<%= 1 %>\n")).to start_with("def __erb__\n")
     expect(described_class::LINE_OFFSET).to eq(1)

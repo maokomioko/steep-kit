@@ -20,10 +20,6 @@ module SteepKit
         end
       end
 
-      def template?(path)
-        path.end_with?('.erb')
-      end
-
       def call(source)
         "def __erb__\n#{skeleton(source)}\nend\n"
       end

@@ -80,6 +80,42 @@ RSpec.describe SteepKit::Boundaries::Manifests do
       expect(boundary_errors(files)).to match([%r{\Apacks/b/package\.yml: invalid YAML}])
     end
 
+    it 'does not put the absolute path of the file into a YAML syntax error' do
+      files = base_files.merge('packs/b/package.yml' => "dependencies: [\n")
+
+      expect(boundary_errors(files)).to match([%r{\Apacks/b/package\.yml: invalid YAML: [^/]*\z}])
+    end
+
+    it 'reports a repeated top-level key at the line of its second occurrence' do
+      files = base_files.merge('packs/b/package.yml' => "dependencies: []\nvisible_to: [packs/a]\ndependencies: []\n")
+
+      expect(boundary_errors(files)).to eq(['packs/b/package.yml:3: duplicate key dependencies'])
+    end
+
+    it 'reports every further occurrence of a repeated key' do
+      files = base_files.merge('packs/b/package.yml' => "dependencies: []\n'dependencies': []\n\"dependencies\": []\n")
+
+      expect(boundary_errors(files)).to eq(['packs/b/package.yml:2: duplicate key dependencies', 'packs/b/package.yml:3: duplicate key dependencies'])
+    end
+
+    it 'does not treat a repeated merge key as a duplicate' do
+      files = base_files.merge('packs/b/package.yml' => "dependencies: []\n<<: {}\n<<: {}\n")
+
+      expect(boundary_errors(files)).to eq([])
+    end
+
+    it 'reads a complex key without crashing and without calling it a duplicate' do
+      files = base_files.merge('packs/b/package.yml' => "dependencies: []\n? [x]\n: 1\n? [x]\n: 2\n")
+
+      expect(boundary_errors(files)).to eq(['packs/b/package.yml: unknown keys: x (only dependencies and visible_to are supported)'])
+    end
+
+    it 'does not report a repeated key below the top level' do
+      files = base_files.merge('packs/b/package.yml' => "dependencies: []\nvisible_to: {x: 1, x: 2}\n")
+
+      expect(boundary_errors(files)).to eq(['packs/b/package.yml: visible_to must be an array'])
+    end
+
     it 'names the supported keys when it meets others' do
       files = base_files.merge('packs/b/package.yml' => "dependencies: []\nenforce_privacy: true\npublic_path: app/public\n")
 

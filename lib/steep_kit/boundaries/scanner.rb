@@ -1,5 +1,6 @@
 require 'prism'
 require_relative 'erb_skeleton'
+require_relative 'file_kinds'
 require_relative 'public_api'
 require_relative 'rbs_comments'
 require_relative 'records'
@@ -28,12 +29,12 @@ module SteepKit
       # [FileScan, []] or [nil, errors]
       def call(path)
         source = @root.join(path).read(encoding: 'UTF-8')
-        erb = ErbSkeleton.template?(path)
+        erb = FileKinds.erb?(path)
         return [nil, ["#{path}: invalid UTF-8"]] if erb && !source.valid_encoding?
 
         result = Prism.parse(erb ? ErbSkeleton.call(source) : source)
         offset = erb ? ErbSkeleton::LINE_OFFSET : 0
-        return [nil, syntax_errors(path, result, offset)] if result.failure?
+        return [nil, syntax_errors(path, result, offset, source)] if result.failure?
 
         rbs_refs = extract_rbs(path, source, result, erb)
         [scan(path, result.value, offset, rbs_refs), []]
@@ -41,6 +42,8 @@ module SteepKit
         [nil, ["#{path}:#{e.line}: syntax error: unterminated ERB tag"]]
       rescue SystemCallError, EncodingError => e
         [nil, ["#{path}: cannot read: #{e.message}"]]
+      rescue SystemStackError
+        [nil, ["#{path}: too deeply nested to analyze"]]
       end
 
       def rescan(path)
@@ -103,8 +106,19 @@ module SteepKit
         )
       end
 
-      def syntax_errors(path, result, offset)
-        result.errors.map { |error| "#{path}:#{[error.location.start_line - offset, 1].max}: syntax error: #{error.message}" }
+      def syntax_errors(path, result, offset, source)
+        hint = shebang_hint(path, source)
+        lines = result.errors.map { |error| [[error.location.start_line - offset, 1].max, error.message] }
+
+        lines.sort_by.with_index { |(line, _message), order| [line, order] }.map { |line, message| "#{path}:#{line}: syntax error: #{message}#{hint}" }
+      end
+
+      # An extensionless file with a shebang is read as Ruby unless its interpreter is a known foreign one.
+      def shebang_hint(path, source)
+        shebang = FileKinds.shebang(source) if FileKinds.extensionless?(path)
+        return '' unless shebang
+
+        " (extensionless file with shebang '#{shebang}' is read as Ruby; add it to boundaries.exclude if it is not Ruby)"
       end
     end
   end

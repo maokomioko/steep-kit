@@ -132,9 +132,21 @@ RSpec.describe SteepKit::Config do
       config = described_class.new(root:, signature_paths: ['app'], boundaries: { packages: ['packs/*'], sources: ['app/**/*.rb'] })
 
       expect(config.boundaries).to have_attributes(
-        packages: ['packs/*'], sources: ['app/**/*.rb'], exclude: [], host: %w[app lib], public_path: 'public', inflections: nil
+        packages: ['packs/*'], sources: ['app/**/*.rb'], exclude: [], host: %w[app lib], ruby_extensions: [], public_path: 'public', inflections: nil
       )
       expect(config.boundaries).to be_frozen
+    end
+
+    it 'tells a configured host from the default one' do
+      build = ->(extra) { described_class.new(root:, signature_paths: ['app'], boundaries: { packages: ['packs/*'], sources: ['app/**/*.rb'] }.merge(extra)).boundaries }
+
+      expect(build.call({}).host_configured?).to be(false)
+      expect(build.call(host: [])).to have_attributes(host: [], host_configured?: true)
+      expect(build.call(host: %w[app lib])).to have_attributes(host: %w[app lib], host_configured?: true)
+      expect(build.call({}).with(host: ['lib'])).to have_attributes(host: ['lib'], host_configured?: true)
+      expect(build.call(host: %w[app lib]).with(host: SteepKit::Settings::DEFAULT_BOUNDARIES_HOST, host_configured: false)).to eq(build.call({}))
+      expect(build.call({})).not_to eq(build.call(host: %w[app lib]))
+      expect(build.call({}).to_h).to include(host: %w[app lib], host_configured: false)
     end
 
     it 'parses explicit boundaries settings' do

@@ -1,56 +1,32 @@
 require 'psych'
+require_relative 'yaml_slots'
 
 module SteepKit
   module Boundaries
-    # Reads constant names from the values of chosen mapping keys in a YAML file: no ERB, no object loading, and
-    # aliases are not followed.
+    # Reads one YAML file for the names under the given keys: no ERB, no object loading, every document.
     class YamlScanner
-      CONSTANT_PATH = /\A(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*\z/
+      ERB_HINT = ' (ERB is not evaluated; add the file to boundaries.exclude if it is a template)'.freeze
 
       def initialize(root:)
         @root = root
-        @streams = {}
       end
 
-      # [[[line, name], ...], []] or [[], errors]
+      # A YamlSlots::Read: the names and slots of the file, or the error that stopped the read.
       def call(path, keys)
-        stream = @streams[path] ||= parse(path)
-        return [[], stream] if stream.is_a?(Array)
+        source = @root.join(path).read(encoding: 'UTF-8')
+        return failure("#{path}: invalid UTF-8") unless source.valid_encoding?
 
-        found = []
-        visit(stream, keys.to_set, found)
-        [found.uniq, []]
+        YamlSlots.new(path:, keys:).call(Psych.parse_stream(source))
+      rescue Psych::SyntaxError => e
+        failure("#{path}:#{e.line}: syntax error: #{e.problem}#{ERB_HINT if source.include?('<%')}")
+      rescue SystemCallError, EncodingError => e
+        failure("#{path}: cannot read: #{e.message}")
       end
 
       private
 
-      def parse(path)
-        source = @root.join(path).read(encoding: 'UTF-8')
-        return ["#{path}: invalid UTF-8"] unless source.valid_encoding?
-
-        Psych.parse_stream(source)
-      rescue Psych::SyntaxError => e
-        ["#{path}:#{e.line}: syntax error: #{e.problem}"]
-      rescue SystemCallError, EncodingError => e
-        ["#{path}: cannot read: #{e.message}"]
-      end
-
-      def visit(node, keys, found)
-        mapping_pairs(node, keys, found) if node.is_a?(Psych::Nodes::Mapping)
-        node.children&.each { |child| visit(child, keys, found) }
-      end
-
-      def mapping_pairs(mapping, keys, found)
-        mapping.children.each_slice(2) do |key, value|
-          next unless key.is_a?(Psych::Nodes::Scalar) && keys.include?(key.value)
-
-          names(value).each { |scalar| found << [scalar.start_line + 1, scalar.value.delete_prefix('::')] }
-        end
-      end
-
-      def names(value)
-        scalars = value.is_a?(Psych::Nodes::Sequence) ? value.children : [value]
-        scalars.select { |node| node.is_a?(Psych::Nodes::Scalar) && node.value.match?(CONSTANT_PATH) }
+      def failure(message)
+        YamlSlots::Read.new(errors: [message], fatal: true)
       end
     end
   end

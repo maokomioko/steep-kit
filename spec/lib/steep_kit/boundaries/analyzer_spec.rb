@@ -7,23 +7,30 @@ RSpec.describe SteepKit::Boundaries::Analyzer do
     let(:lib_files) { base_files.merge('lib/foo.rb' => "class Foo\nend\n", 'packs/a/models/user.rb' => "class User\n  X = Foo\nend\n") }
 
     it 'reports a misspelled entry although another entry exists' do
-      expect(boundary_errors(lib_files, config: boundaries_config_with("  host: [app, lbi]\n"))).to eq(['boundaries.host lbi matches no directory (globs are not supported)'])
+      expect(boundary_errors(lib_files, config: boundaries_config_with("  host: [app, lbi]\n"))).to eq(['boundaries.host lbi matches no directory'])
     end
 
-    it 'reports every entry when none exists' do
+    it 'reports every configured entry that does not exist' do
       expect(boundary_errors(base_files, config: boundaries_config_with("  host: [apps, libs]\n"))).to eq(
-        ['boundaries.host apps matches no directory (globs are not supported)', 'boundaries.host libs matches no directory (globs are not supported)']
+        ['boundaries.host apps matches no directory', 'boundaries.host libs matches no directory']
       )
+    end
+
+    it 'reports an entry written with a glob character and says globs are not supported' do
+      expect(boundary_errors(base_files, config: boundaries_config_with("  host: ['app*']\n"))).to eq(['boundaries.host app* matches no directory (globs are not supported)'])
+    end
+
+    it 'does not require the default host entries to exist' do
       no_host = base_files.reject { |path, _| path.start_with?('app/') }
 
-      expect(boundary_errors(no_host)).to eq(
-        ['boundaries.host app matches no directory (globs are not supported)', 'boundaries.host lib matches no directory (globs are not supported)']
-      )
+      expect(boundary_errors(no_host)).to eq([])
+      expect(boundary_errors(base_files.merge('lib/foo.rb' => "class Foo\nend\n"))).to eq([])
     end
 
-    it 'lets the default entries be absent while another exists' do
-      expect(boundary_errors(base_files.merge('lib/foo.rb' => "class Foo\nend\n"))).to eq([])
-      expect(boundary_errors(base_files.merge('packs/a/models/user.rb' => "class User\nend\n"), config: boundaries_config_with("  host: [app, lib]\n"))).to eq([])
+    it 'requires every entry the user wrote, even one that equals a default' do
+      files = base_files.merge('packs/a/models/user.rb' => "class User\nend\n")
+
+      expect(boundary_errors(files, config: boundaries_config_with("  host: [app, lib]\n"))).to eq(['boundaries.host lib matches no directory'])
     end
 
     it 'allows an explicit empty host list for pure-packs repos' do
@@ -67,19 +74,6 @@ RSpec.describe SteepKit::Boundaries::Analyzer do
       config = "signature_paths: [app]\nboundaries:\n  packages: [packs/*, packs/c/inner]\n  sources: ['{app,packs}/**/*.rb']\n"
 
       expect(boundary_errors(files, config:)).to eq(['package packs/c has no scanned files; check boundaries.sources'])
-    end
-
-    it 'rejects an inflections symlink escaping the repository without loading it' do
-      Dir.mktmpdir do |outside|
-        Pathname(outside).join('evil.rb').write("raise 'must not execute'\n")
-        files = base_files.merge('packs/a/models/mine.rb' => "class Mine\n  belongs_to :widget\nend\n")
-        analysis = analyze_after(files, config: boundaries_config_with("  inflections: etc/inflections.rb\n")) do |root|
-          root.join('etc').mkpath
-          root.join('etc/inflections.rb').make_symlink(Pathname(outside).join('evil.rb'))
-        end
-
-        expect(analysis.errors).to eq(['boundaries.inflections resolves outside the repository root: etc/inflections.rb'])
-      end
     end
 
     it 'reports 3 owners accurately when three files define the same constant' do
@@ -221,18 +215,124 @@ RSpec.describe SteepKit::Boundaries::Analyzer do
   end
 
   describe 'require resolution' do
-    it 'checks require_relative to non-host files, requires into host dirs, and ignores non-host plain requires' do
+    it 'checks require_relative to non-host files and plain requires into the lib of the host' do
       files = base_files.merge(
         'script/helper.rb' => "HELPER = 1\n",
-        'packs/a/models/mine.rb' => "require 'script/helper'\nrequire 'app/models/host_base'\nrequire_relative '../../../script/helper'\n"
+        'lib/host_tool.rb' => "HOST_TOOL = 1\n",
+        'packs/a/models/mine.rb' => "require 'host_tool'\nrequire_relative '../../../script/helper'\n"
       )
 
       expect(boundary_violations(files)).to eq(
         [
-          'packs/a/models/mine.rb:2: app/models/host_base.rb belongs to the host, which packages cannot reference',
-          'packs/a/models/mine.rb:3: script/helper.rb belongs to the host, which packages cannot reference'
+          'packs/a/models/mine.rb:1: lib/host_tool.rb belongs to the host, which packages cannot reference',
+          'packs/a/models/mine.rb:2: script/helper.rb belongs to the host, which packages cannot reference'
         ]
       )
+    end
+
+    it 'does not resolve a plain require against the repository root' do
+      files = base_files.merge(
+        'lib/host_tool.rb' => "HOST_TOOL = 1\n",
+        'packs/a/models/mine.rb' => "require 'lib/host_tool'\nrequire 'app/models/host_base'\nrequire 'packs/b/models/secret'\n"
+      )
+
+      expect(boundary_violations(files)).to eq([])
+    end
+
+    it 'ignores a plain require of a host file outside the configured host directories' do
+      files = base_files.merge('lib/host_tool.rb' => "HOST_TOOL = 1\n", 'packs/a/models/mine.rb' => "require 'host_tool'\n")
+      config = boundaries_config_with("  host: [app]\n")
+
+      expect(boundary_violations(files, config:)).to eq([])
+    end
+
+    it 'resolves a plain require against the lib and public/lib of every package' do
+      files = base_files.merge(
+        'packs/b/lib/private_tool.rb' => "PRIVATE_TOOL = 1\n",
+        'packs/b/public/lib/open_tool.rb' => "OPEN_TOOL = 1\n",
+        'packs/a/models/mine.rb' => "require 'private_tool'\nrequire 'open_tool.rb'\n"
+      )
+
+      expect(boundary_violations(files)).to eq(['packs/a/models/mine.rb:1: packs/b/lib/private_tool.rb is private to packs/b'])
+    end
+
+    it 'makes one reference for every lib root that holds the required file' do
+      files = base_files.merge(
+        'packs/b/lib/tool.rb' => "TOOL_B = 1\n",
+        'packs/b/public/lib/tool.rb' => "TOOL_PUBLIC = 1\n",
+        'lib/tool.rb' => "TOOL_HOST = 1\n",
+        'packs/a/models/mine.rb' => "require 'tool'\n"
+      )
+
+      expect(boundary_violations(files)).to eq(
+        [
+          'packs/a/models/mine.rb:1: lib/tool.rb belongs to the host, which packages cannot reference',
+          'packs/a/models/mine.rb:1: packs/b/lib/tool.rb is private to packs/b'
+        ]
+      )
+    end
+
+    it 'follows boundaries.public_path for the public lib root' do
+      files = base_files.merge(
+        'packs/b/api/lib/open_tool.rb' => "OPEN_TOOL = 1\n",
+        'packs/b/lib/closed_tool.rb' => "CLOSED_TOOL = 1\n",
+        'packs/b/public/lib/stale_tool.rb' => "STALE_TOOL = 1\n",
+        'packs/a/models/mine.rb' => "require 'open_tool'\nrequire 'closed_tool'\nrequire 'stale_tool'\n"
+      )
+
+      expect(boundary_violations(files, config: boundaries_config_with("  public_path: api\n")))
+        .to eq(['packs/a/models/mine.rb:2: packs/b/lib/closed_tool.rb is private to packs/b'])
+    end
+
+    it 'resolves a plain require against the public lib of a package the caller does not depend on' do
+      files = base_files.merge(
+        'packs/a/public/lib/a_tool.rb' => "A_TOOL = 1\n",
+        'packs/b/models/other.rb' => "require 'a_tool'\n"
+      )
+
+      expect(boundary_violations(files)).to eq(['packs/b/models/other.rb:1: packs/a/public/lib/a_tool.rb belongs to packs/a, which packs/b does not depend on'])
+    end
+
+    it 'ignores a plain require that starts with a dot or holds a .. segment' do
+      files = base_files.merge('lib/host_tool.rb' => "HOST_TOOL = 1\n", 'packs/a/models/mine.rb' => "require './host_tool'\nrequire 'zzz/../host_tool'\n")
+
+      expect(boundary_violations(files)).to eq([])
+    end
+
+    it 'ignores a plain require that reaches a file outside the repository through a link' do
+      Dir.mktmpdir do |outside|
+        Pathname(outside).join('ext.rb').write("X = 1\n")
+        config = boundaries_config_with("  exclude: ['packs/b/lib/**']\n")
+        analysis = analyze_after(mine("require 'ext'\n"), config:) do |root|
+          root.join('packs/b/lib').mkpath
+          root.join('packs/b/lib/ext.rb').make_symlink(Pathname(outside).join('ext.rb'))
+        end
+
+        expect(analysis.errors).to eq([])
+        expect(analysis.violations).to eq([])
+      end
+    end
+
+    it 'follows a require_relative to an extensionless file, before the same name with .rb' do
+      files = mine("require_relative '../../../bin/tool'\nrequire_relative '../../../bin/twin'\n").merge(
+        'bin/tool' => "TOOL = 1\n",
+        'bin/twin' => "TWIN = 1\n",
+        'bin/twin.rb' => "TWIN_RB = 1\n"
+      )
+      config = boundaries_config_with("  host: [app, bin]\n").sub('{app,config,lib,packs}', '{app,bin,config,lib,packs}')
+
+      expect(boundary_violations(files, config:)).to eq(
+        [
+          'packs/a/models/mine.rb:1: bin/tool belongs to the host, which packages cannot reference',
+          'packs/a/models/mine.rb:2: bin/twin belongs to the host, which packages cannot reference'
+        ]
+      )
+    end
+
+    it 'ignores a plain require of a path that exists under no lib root' do
+      files = base_files.merge('packs/b/models/other.rb' => "OTHER = 1\n", 'packs/a/models/mine.rb' => "require 'other'\nrequire 'json'\n")
+
+      expect(boundary_violations(files)).to eq([])
     end
 
     it 'ignores relative-escaping, dot, directory, and absolute plain requires' do

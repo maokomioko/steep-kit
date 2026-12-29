@@ -8,6 +8,11 @@ module BoundariesHelper
         - '{app,config,lib,packs}/**/*.{rb,rake,erb}'
   YAML
 
+  # The advice every aggregated extension error ends with.
+  def not_ruby_advice
+    'narrow the pattern, extend boundaries.exclude, or list the extension in boundaries.ruby_extensions if it is Ruby'
+  end
+
   def boundaries_config
     BOUNDARIES_CONFIG
   end

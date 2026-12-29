@@ -78,14 +78,31 @@ module SteepKit
         return error_for(file, 'package.yml is missing') unless path.file?
         return error_for(file, 'resolves outside the repository root') unless Paths.within?(path.realpath, @real_root)
 
-        document = YAML.safe_load_file(path.to_s)
+        text = File.read(path, encoding: 'bom|utf-8')
+        duplicate_keys(file, Psych.parse(text, filename: file))
+
+        document = YAML.safe_load(text, filename: file)
         return document if document.is_a?(Hash)
 
         error_for(file, 'manifest must be a mapping')
       rescue Psych::Exception => e
-        error_for(file, "invalid YAML: #{e.message}")
+        error_for(file, "invalid YAML: #{e.message.delete_prefix("(#{file}): ")}")
       rescue SystemCallError, EncodingError => e
         error_for(file, "cannot be read: #{e.message}")
+      end
+
+      # A repeated top-level key would silently keep its last value; `<<` may repeat.
+      def duplicate_keys(file, document)
+        root = document.root if document
+        return unless root.is_a?(Psych::Nodes::Mapping)
+
+        seen = Set.new
+
+        root.children.each_slice(2).map(&:first).grep(Psych::Nodes::Scalar).each do |key|
+          next if key.value == '<<' || seen.add?(key.value)
+
+          @errors << "#{file}:#{key.start_line + 1}: duplicate key #{key.value}"
+        end
       end
 
       def error_for(file, message)
